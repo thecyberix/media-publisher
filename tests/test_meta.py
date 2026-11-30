@@ -17,11 +17,14 @@ from media_publisher.publishers.instagram import (
     publish_to_instagram,
 )
 from media_publisher.publishers.meta import (
+    META_UPLOAD_FILENAME_MAX_BYTES,
     FacebookHostingAsset,
     MetaClient,
     MetaContainerStatus,
     MetaError,
     extract_facebook_video_id,
+    meta_upload_filename,
+    meta_video_title,
     normalize_facebook_page_username,
     normalize_facebook_permalink,
     normalize_instagram_username,
@@ -34,6 +37,64 @@ from media_publisher.sources.airtable import (
     FIELD_TITLE,
     record_schedule_tasks,
 )
+
+
+class MetaUploadFilenameTests(unittest.TestCase):
+    def test_short_name_is_unchanged(self) -> None:
+        self.assertEqual(meta_upload_filename("High Energy Leaves.mp4"), "High Energy Leaves.mp4")
+        self.assertEqual(meta_video_title("High Energy Leaves"), "High Energy Leaves")
+
+    def test_cyrillic_title_is_cut_to_the_byte_limit(self) -> None:
+        # 167 characters, but more than 255 UTF-8 bytes. A character cap would miss it.
+        title = "Садгуру обяснява " + ("дума " * 30)
+        self.assertGreater(len(title.encode("utf-8")), META_UPLOAD_FILENAME_MAX_BYTES)
+        self.assertLess(len(title), META_UPLOAD_FILENAME_MAX_BYTES)
+        truncated = meta_video_title(title)
+        self.assertLessEqual(len(truncated.encode("utf-8")), META_UPLOAD_FILENAME_MAX_BYTES)
+        self.assertTrue(title.startswith(truncated))
+        self.assertFalse(truncated.endswith(" "))
+
+    def test_upload_filename_keeps_the_media_suffix(self) -> None:
+        name = ("Sadhguru " * 40).strip() + "-subtitled.mp4"
+        truncated = meta_upload_filename(name)
+        self.assertTrue(truncated.endswith("-subtitled.mp4") or truncated.endswith(".mp4"))
+        self.assertLessEqual(len(truncated.encode("utf-8")), META_UPLOAD_FILENAME_MAX_BYTES)
+        self.assertTrue(name.startswith(truncated[: -len(".mp4")]))
+
+    def test_truncation_does_not_split_a_character(self) -> None:
+        title = "я" * 200
+        truncated = meta_video_title(title)
+        self.assertLessEqual(len(truncated.encode("utf-8")), META_UPLOAD_FILENAME_MAX_BYTES)
+        self.assertTrue(set(truncated) <= {"я"})
+
+    def test_reel_finish_sends_the_truncated_title(self) -> None:
+        client = MetaClient("token-test", app_id="app123")
+        title = "Садгуру обяснява " + ("дума " * 30)
+        with (
+            patch.object(
+                client,
+                "_request",
+                side_effect=[
+                    {"video_id": "vid_1", "upload_url": "https://upload.example"},
+                    {},
+                ],
+            ) as request_mock,
+            patch.object(client, "_upload_facebook_reel_video"),
+        ):
+            client.schedule_facebook_reel(
+                page_id="page123",
+                title=title,
+                description=title,
+                video_path=Path("quote.mp4"),
+            )
+
+        finish_body = request_mock.call_args_list[1].kwargs["body"]
+        self.assertEqual(finish_body["title"], meta_video_title(title))
+        self.assertEqual(finish_body["description"], title)
+        self.assertLess(
+            len(finish_body["title"].encode("utf-8")),
+            len(title.encode("utf-8")),
+        )
 
 
 class PublishAtValidationTests(unittest.TestCase):

@@ -43,6 +43,48 @@ UPLOAD_CHUNK_SIZE = 4 * 1024 * 1024
 UPLOAD_CHUNK_DELAY_SECONDS = 0.15
 UPLOAD_MAX_ATTEMPTS = 5
 UPLOAD_CHUNK_MAX_ATTEMPTS = 6
+# Meta stores the video title as the upload filename. A name longer than
+# 255 UTF-8 bytes is rejected with subcode 1363143 ("The filename is too long").
+META_UPLOAD_FILENAME_MAX_BYTES = 255
+_UPLOAD_MEDIA_SUFFIXES = frozenset(
+    {".mp4", ".mov", ".m4v", ".jpg", ".jpeg", ".png", ".webp", ".gif"}
+)
+
+
+def truncate_to_utf8_bytes(text: str, max_bytes: int) -> str:
+    """Cut ``text`` so its UTF-8 encoding is at most ``max_bytes``."""
+    if max_bytes < 1:
+        return ""
+    encoded = text.encode("utf-8")
+    if len(encoded) <= max_bytes:
+        return text
+    return encoded[:max_bytes].decode("utf-8", errors="ignore").rstrip(" .")
+
+
+def meta_upload_filename(
+    name: str,
+    *,
+    max_bytes: int = META_UPLOAD_FILENAME_MAX_BYTES,
+) -> str:
+    """Return an upload filename within Meta's byte limit, keeping a media suffix."""
+    cleaned = name.strip() or "video"
+    suffix = ""
+    dot = cleaned.rfind(".")
+    if dot > 0 and cleaned[dot:].casefold() in _UPLOAD_MEDIA_SUFFIXES:
+        suffix = cleaned[dot:]
+        cleaned = cleaned[:dot]
+    stem_budget = max_bytes - len(suffix.encode("utf-8"))
+    stem = truncate_to_utf8_bytes(cleaned, stem_budget).rstrip(" .") or "video"
+    filename = f"{stem}{suffix}"
+    if len(filename.encode("utf-8")) <= max_bytes:
+        return filename
+    return truncate_to_utf8_bytes(filename, max_bytes) or "video"
+
+
+def meta_video_title(title: str) -> str:
+    """Return the video title Meta will accept as the upload filename."""
+    truncated = truncate_to_utf8_bytes(title.strip(), META_UPLOAD_FILENAME_MAX_BYTES)
+    return truncated or "video"
 
 
 def _parse_graph_time(value: object) -> datetime | None:
@@ -597,6 +639,7 @@ class MetaClient:
             )
 
         for key, (filename, content, mime_type) in files.items():
+            filename = meta_upload_filename(filename)
             body_parts.append(f"--{boundary}\r\n".encode())
             body_parts.append(
                 (
@@ -994,7 +1037,7 @@ class MetaClient:
             raise MetaError("A local video file or public video URL is required")
 
         fields: dict[str, str] = {
-            "title": title,
+            "title": meta_video_title(title),
             "description": description,
         }
         if publish_at is not None:
@@ -1425,7 +1468,7 @@ class MetaClient:
         finish: dict[str, str] = {
             "upload_phase": "finish",
             "video_id": video_id,
-            "title": title,
+            "title": meta_video_title(title),
             "description": description,
             # Without this, API Reels stay off the Page feed and show 0 Reach in
             # Business Suite while still accumulating Reels-tab plays. Manual
@@ -1505,7 +1548,7 @@ class MetaClient:
             "share_to_feed": "true",
         }
         if title is not None and title.strip():
-            finish["title"] = title.strip()
+            finish["title"] = meta_video_title(title)
         if description is not None and description.strip():
             finish["description"] = description.strip()
 
