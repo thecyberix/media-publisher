@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import re
-import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -12,6 +11,7 @@ from catalog_parser.drive_combine import (
     DriveCombineError,
     DriveMediaFile,
     audio_alignment_rank,
+    combine_into_mp4,
     download_drive_file,
     resolve_ffmpeg_path,
     upload_drive_file,
@@ -636,54 +636,40 @@ def combine_video_with_mixed_audios(
     if not audio_paths:
         raise DriveCombineError("No audio inputs provided for mix")
     ffmpeg = resolve_ffmpeg_path(ffmpeg_path)
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    if output_path.exists():
-        output_path.unlink()
 
     # Build: ffmpeg -i video -i a1 -i a2 ... -filter_complex "[1:a][2:a]...amix=inputs=N:duration=longest"
     # Map video from input 0, audio from the amix output.
-    inputs: list[str] = [ffmpeg, "-y", "-i", str(video_path)]
+    inputs: list[str] = ["-i", str(video_path)]
     for audio in audio_paths:
         inputs += ["-i", str(audio)]
 
     mix_inputs = "".join(f"[{idx}:a:0]" for idx in range(1, 1 + len(audio_paths)))
-    filter_complex = f"{mix_inputs}amix=inputs={len(audio_paths)}:duration=longest:dropout_transition=0[aout]"
+    filter_complex = (
+        f"{mix_inputs}amix=inputs={len(audio_paths)}:duration=longest:dropout_transition=0[aout]"
+    )
 
-    command = [
-        *inputs,
-        "-filter_complex",
-        filter_complex,
-        "-map",
-        "0:v:0",
-        "-map",
-        "[aout]",
-        "-c:v",
-        "copy",
-        "-c:a",
-        "aac",
-        "-b:a",
-        audio_bitrate,
-        "-shortest",
-        str(output_path),
-    ]
-
-    try:
-        result = subprocess.run(
-            command,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-    except OSError as exc:
-        raise DriveCombineError(f"Failed to run ffmpeg: {exc}") from exc
-
-    if result.returncode != 0:
-        detail = (result.stderr or result.stdout or "unknown ffmpeg error").strip()
-        raise DriveCombineError(f"ffmpeg mix failed: {detail}")
-
-    if not output_path.exists():
-        raise DriveCombineError(f"ffmpeg did not create output file: {output_path}")
-    return output_path
+    return combine_into_mp4(
+        ffmpeg=ffmpeg,
+        before_video_codec=[
+            *inputs,
+            "-filter_complex",
+            filter_complex,
+            "-map",
+            "0:v:0",
+            "-map",
+            "[aout]",
+        ],
+        after_video_codec=[
+            "-c:a",
+            "aac",
+            "-b:a",
+            audio_bitrate,
+            "-shortest",
+        ],
+        output_path=output_path,
+        video_path=video_path,
+        failure_label="ffmpeg mix failed",
+    )
 
 
 def mix_folder_media_to_drive(

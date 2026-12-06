@@ -13,7 +13,7 @@ from catalog_parser.airtable import (
     FIELD_TRANSLATED_SUBTITLES,
     FIELD_VIDEO_FOLDER,
 )
-from catalog_parser.drive_combine import DriveMediaFile
+from catalog_parser.drive_combine import DriveCombineError, DriveMediaFile
 from catalog_parser.drive_mix import MixToDriveResult, _playlists_after_end_cards
 from catalog_parser.playlists import (
     END_CARD_INNER_ENGINEERING,
@@ -445,3 +445,41 @@ class CombineMediaPlaylistWriteTests(unittest.TestCase):
             table_cache.get("rec1")["fields"][FIELD_PLAYLISTS],
             ["Съзнателна Планета", "Спасете Почвата"],
         )
+
+    def test_mix_failure_is_a_failed_action(self) -> None:
+        table_cache = TableCache(
+            [
+                {
+                    "id": "rec1",
+                    "fields": {
+                        FIELD_TITLE: "Clip",
+                        FIELD_VIDEO_FOLDER: "https://drive.google.com/drive/folders/pkg",
+                    },
+                }
+            ]
+        )
+        airtable = MagicMock()
+        action = WorkflowAction(
+            action_type=WorkflowActionType.COMBINE_MEDIA,
+            record_id="rec1",
+        )
+        with patch(
+            "catalog_parser.workflow.actions.get_drive_service_noninteractive"
+        ), patch(
+            "catalog_parser.workflow.actions.combined_media_output_folder_id",
+            return_value="out",
+        ), patch(
+            "catalog_parser.workflow.actions.mix_folder_media_to_drive",
+            side_effect=DriveCombineError("ffmpeg mix failed: prores"),
+        ):
+            result = _combine_media(
+                action,
+                airtable=airtable,
+                config=MagicMock(),
+                dry_run=False,
+                table_cache=table_cache,
+            )
+
+        self.assertFalse(result.success)
+        self.assertIn("ffmpeg mix failed: prores", result.message)
+        airtable.update_record_fields.assert_not_called()

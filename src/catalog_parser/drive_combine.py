@@ -29,6 +29,18 @@ DEFAULT_COMBINED_VIDEO_NAME = "All Video (combined).mp4"
 DEFAULT_DIALOGUE_AUDIO_NAME = "All Dialogue.wav"
 DEFAULT_SOURCE_VIDEO_NAME = "All Video.mp4"
 DEFAULT_FFMPEG = "ffmpeg"
+# Same encoder settings as the orientation crop. Used when the source codec
+# (for example Apple ProRes) cannot be copied into an MP4.
+MP4_H264_VIDEO_ARGS = (
+    "-c:v",
+    "libx264",
+    "-preset",
+    "veryfast",
+    "-crf",
+    "18",
+    "-pix_fmt",
+    "yuv420p",
+)
 
 
 class DriveCombineError(RuntimeError):
@@ -267,6 +279,73 @@ def folder_has_combined_video(
     return None
 
 
+def mp4_container_rejected_video_codec(detail: str) -> bool:
+    folded = detail.casefold()
+    return (
+        "codec not currently supported in container" in folded
+        or "could not find tag for codec" in folded
+    )
+
+
+def ffmpeg_process_output(result: subprocess.CompletedProcess[str]) -> str:
+    return (result.stderr or result.stdout or "unknown ffmpeg error").strip()
+
+
+def run_ffmpeg_command(command: list[str]) -> subprocess.CompletedProcess[str]:
+    try:
+        return subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+    except OSError as exc:
+        raise DriveCombineError(f"Failed to run ffmpeg: {exc}") from exc
+
+
+def combine_into_mp4(
+    *,
+    ffmpeg: str,
+    before_video_codec: list[str],
+    after_video_codec: list[str],
+    output_path: Path,
+    video_path: Path,
+    failure_label: str,
+) -> Path:
+    """Write an MP4, re-encoding when the source video codec cannot be copied."""
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    attempts = (("-c:v", "copy"), MP4_H264_VIDEO_ARGS)
+    last_detail = ""
+    for index, video_args in enumerate(attempts):
+        if output_path.exists():
+            output_path.unlink()
+        command = [
+            ffmpeg,
+            "-y",
+            *before_video_codec,
+            *video_args,
+            *after_video_codec,
+            str(output_path),
+        ]
+        result = run_ffmpeg_command(command)
+        if result.returncode == 0:
+            if not output_path.exists():
+                raise DriveCombineError(f"ffmpeg did not create output file: {output_path}")
+            return output_path
+        last_detail = ffmpeg_process_output(result)
+        if index == 0 and mp4_container_rejected_video_codec(last_detail):
+            print(
+                f"Video codec in {video_path.name} cannot be copied into MP4; "
+                "re-encoding with libx264",
+                flush=True,
+            )
+            continue
+        raise DriveCombineError(f"{failure_label}: {last_detail}")
+    raise DriveCombineError(f"{failure_label}: {last_detail}")
+
+
 def resolve_ffmpeg_path(ffmpeg_path: str | None = None) -> str:
     if ffmpeg_path:
         candidate = Path(ffmpeg_path)
@@ -319,43 +398,29 @@ def combine_video_and_audio(
     if output_path.exists():
         output_path.unlink()
 
-    command = [
-        ffmpeg,
-        "-y",
-        "-i",
-        str(video_path),
-        "-i",
-        str(audio_path),
-        "-map",
-        "0:v:0",
-        "-map",
-        "1:a:0",
-        "-c:v",
-        "copy",
-        "-c:a",
-        "aac",
-        "-b:a",
-        "192k",
-        "-shortest",
-        str(output_path),
-    ]
-    try:
-        result = subprocess.run(
-            command,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-    except OSError as exc:
-        raise DriveCombineError(f"Failed to run ffmpeg: {exc}") from exc
-
-    if result.returncode != 0:
-        detail = (result.stderr or result.stdout or "unknown ffmpeg error").strip()
-        raise DriveCombineError(f"ffmpeg combine failed: {detail}")
-
-    if not output_path.exists():
-        raise DriveCombineError(f"ffmpeg did not create output file: {output_path}")
-    return output_path
+    return combine_into_mp4(
+        ffmpeg=ffmpeg,
+        before_video_codec=[
+            "-i",
+            str(video_path),
+            "-i",
+            str(audio_path),
+            "-map",
+            "0:v:0",
+            "-map",
+            "1:a:0",
+        ],
+        after_video_codec=[
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            "-shortest",
+        ],
+        output_path=output_path,
+        video_path=video_path,
+        failure_label="ffmpeg combine failed",
+    )
 
 
 def upload_drive_file(

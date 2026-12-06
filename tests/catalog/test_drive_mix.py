@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -14,6 +15,7 @@ from catalog_parser.drive_mix import (
     check_mixable_media,
     find_video_and_audio_subfolder,
     format_mix_media_check,
+    combine_video_with_mixed_audios,
     mix_folder_media_to_drive,
 )
 
@@ -701,6 +703,101 @@ class DialogueAudioPickTests(unittest.TestCase):
             from catalog_parser.drive_mix import pick_dialogue_audio_path
 
             self.assertEqual(pick_dialogue_audio_path([sfx, music]), music)
+
+
+class CombineMp4CodecFallbackTests(unittest.TestCase):
+    def test_copies_video_when_the_container_accepts_it(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            calls = self._mix(Path(tmpdir), self._write_output)
+        self.assertEqual(len(calls), 1)
+        self.assertIn("copy", calls[0])
+        self.assertNotIn("libx264", calls[0])
+
+    def test_reencodes_when_mp4_rejects_the_video_codec(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            output = root / "combined.mp4"
+
+            def side_effect(command: list[str]) -> subprocess.CompletedProcess[str]:
+                if "libx264" in command:
+                    return self._write_output(command)
+                return subprocess.CompletedProcess(
+                    command,
+                    1,
+                    "",
+                    "Could not find tag for codec prores in stream #0, "
+                    "codec not currently supported in container",
+                )
+
+            calls = self._mix(root, side_effect)
+            self.assertTrue(output.is_file())
+        self.assertEqual(len(calls), 2)
+        self.assertIn("copy", calls[0])
+        self.assertEqual(
+            calls[1][calls[1].index("-c:v") + 1 :],
+            [
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-crf",
+                "18",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "192k",
+                "-shortest",
+                str(output),
+            ],
+        )
+
+    def test_other_ffmpeg_errors_are_not_reencoded(self) -> None:
+        calls: list[list[str]] = []
+
+        def side_effect(command: list[str]) -> subprocess.CompletedProcess[str]:
+            calls.append(list(command))
+            return subprocess.CompletedProcess(command, 1, "", "No such filter: amix")
+
+        with tempfile.TemporaryDirectory() as tmpdir, self.assertRaises(DriveCombineError) as caught:
+            self._mix(Path(tmpdir), side_effect, record_calls=calls)
+        self.assertEqual(len(calls), 1)
+        self.assertNotIn("libx264", calls[0])
+        self.assertIn("No such filter: amix", str(caught.exception))
+
+    def _mix(
+        self,
+        root: Path,
+        side_effect,
+        *,
+        record_calls: list[list[str]] | None = None,
+    ) -> list[list[str]]:
+        video = root / "source.mov"
+        audio = root / "dialogue.wav"
+        output = root / "combined.mp4"
+        video.write_bytes(b"video")
+        audio.write_bytes(b"audio")
+        calls = record_calls if record_calls is not None else []
+
+        def fake_run(command: list[str]) -> subprocess.CompletedProcess[str]:
+            if record_calls is None:
+                calls.append(list(command))
+            return side_effect(command)
+
+        with patch(
+            "catalog_parser.drive_mix.resolve_ffmpeg_path",
+            return_value="ffmpeg",
+        ), patch(
+            "catalog_parser.drive_combine.run_ffmpeg_command",
+            side_effect=fake_run,
+        ):
+            combine_video_with_mixed_audios(video, [audio], output)
+        return calls
+
+    @staticmethod
+    def _write_output(command: list[str]) -> subprocess.CompletedProcess[str]:
+        Path(command[-1]).write_bytes(b"mp4")
+        return subprocess.CompletedProcess(command, 0, "", "")
 
 
 if __name__ == "__main__":

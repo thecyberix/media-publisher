@@ -19,6 +19,7 @@ from catalog_parser.airtable import (
     FIELD_VIDEO_FOLDER,
 )
 from catalog_parser.auth import get_drive_service_noninteractive
+from catalog_parser.drive_combine import DriveCombineError
 from catalog_parser.drive_docs import extract_drive_folder_id
 from catalog_parser.drive_mix import (
     check_mixable_media,
@@ -212,6 +213,55 @@ def _combine_media(
 
     work_dir = config.work_dir / action.record_id
     messages: list[str] = []
+    try:
+        return _combine_media_files(
+            action,
+            airtable=airtable,
+            config=config,
+            table_cache=table_cache,
+            project_root=project_root,
+            drive=drive,
+            drive_link=drive_link,
+            title=title,
+            output_parent_id=output_parent_id,
+            output_name=output_name,
+            video_type=video_type,
+            pkg_folder_id=pkg_folder_id,
+            has_combined=has_combined,
+            has_subtitles=has_subtitles,
+            fields=fields,
+            work_dir=work_dir,
+            messages=messages,
+        )
+    except DriveCombineError as exc:
+        messages.append(str(exc))
+        return ActionResult(
+            action=action,
+            success=False,
+            message="; ".join(messages),
+        )
+
+
+def _combine_media_files(
+    action: WorkflowAction,
+    *,
+    airtable: AirtableClient,
+    config: WorkflowConfig,
+    table_cache: TableCache | None,
+    project_root: Path | None,
+    drive: Resource,
+    drive_link: str,
+    title: str,
+    output_parent_id: str,
+    output_name: str,
+    video_type: str | None,
+    pkg_folder_id: str,
+    has_combined: bool,
+    has_subtitles: bool,
+    fields: dict[str, Any],
+    work_dir: Path,
+    messages: list[str],
+) -> ActionResult:
     audio_paths: list[Path] = []
     if not has_combined:
         created = mix_folder_media_to_drive(
