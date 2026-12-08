@@ -1082,10 +1082,14 @@ class PublisherWrapperTests(unittest.TestCase):
                 side_effect=[
                     {"video_id": "vid_1", "upload_url": "https://upload.example"},
                     finish_error,
+                    finish_error,
+                    finish_error,
+                    finish_error,
                 ],
-            ),
+            ) as request_mock,
             patch.object(client, "_upload_facebook_reel_video"),
-            patch.object(client, "facebook_video_exists", return_value=False),
+            patch.object(client, "facebook_video_exists", return_value=False) as exists_mock,
+            patch("media_publisher.publishers.meta.time.sleep") as sleep_mock,
             self.assertRaises(MetaError) as raised,
         ):
             client.schedule_facebook_reel(
@@ -1094,6 +1098,9 @@ class PublisherWrapperTests(unittest.TestCase):
                 video_path=Path("quote.mp4"),
             )
         self.assertIs(raised.exception, finish_error)
+        self.assertEqual(request_mock.call_count, 5)
+        self.assertEqual(exists_mock.call_count, 4)
+        self.assertEqual(sleep_mock.call_count, 3)
 
     def test_schedule_facebook_reel_does_not_recover_non_transient_finish_error(
         self,
@@ -1151,6 +1158,78 @@ class PublisherWrapperTests(unittest.TestCase):
                 MetaError("fail", http_status=400, payload={"code": 1, "error_subcode": 99})
             )
         )
+
+    def test_schedule_facebook_reel_retries_transient_code_2_finish(self) -> None:
+        client = MetaClient("token-test", app_id="app123")
+        finish_error = MetaError(
+            "Meta POST page123/video_reels failed with HTTP 500",
+            http_status=500,
+            payload={
+                "message": "An unexpected error has occurred. Please retry your request later.",
+                "type": "OAuthException",
+                "is_transient": True,
+                "code": 2,
+            },
+        )
+        with (
+            patch.object(
+                client,
+                "_request",
+                side_effect=[
+                    {"video_id": "vid_1", "upload_url": "https://upload.example"},
+                    finish_error,
+                    {},
+                ],
+            ) as request_mock,
+            patch.object(client, "_upload_facebook_reel_video"),
+            patch.object(client, "facebook_video_exists", return_value=False) as exists_mock,
+            patch("media_publisher.publishers.meta.time.sleep") as sleep_mock,
+        ):
+            video_id = client.schedule_facebook_reel(
+                page_id="page123",
+                title="Launch",
+                video_path=Path("quote.mp4"),
+            )
+
+        self.assertEqual(video_id, "vid_1")
+        self.assertEqual(request_mock.call_count, 3)
+        finish_calls = [
+            call.kwargs["body"]["upload_phase"]
+            for call in request_mock.call_args_list
+        ]
+        self.assertEqual(finish_calls, ["start", "finish", "finish"])
+        exists_mock.assert_called_once_with("vid_1")
+        sleep_mock.assert_called_once_with(5.0)
+
+    def test_schedule_facebook_reel_retries_transient_start(self) -> None:
+        client = MetaClient("token-test", app_id="app123")
+        start_error = MetaError(
+            "Meta POST page123/video_reels failed with HTTP 500",
+            http_status=500,
+            payload={"code": 2, "is_transient": True, "message": "An unexpected error has occurred."},
+        )
+        with (
+            patch.object(
+                client,
+                "_request",
+                side_effect=[
+                    start_error,
+                    {"video_id": "vid_1", "upload_url": "https://upload.example"},
+                    {},
+                ],
+            ) as request_mock,
+            patch.object(client, "_upload_facebook_reel_video"),
+            patch("media_publisher.publishers.meta.time.sleep") as sleep_mock,
+        ):
+            video_id = client.schedule_facebook_reel(
+                page_id="page123",
+                title="Launch",
+                video_path=Path("quote.mp4"),
+            )
+
+        self.assertEqual(video_id, "vid_1")
+        self.assertEqual(request_mock.call_count, 3)
+        sleep_mock.assert_called_once_with(5.0)
 
     def test_upload_temporary_page_photo_retries_transient_unknown_error(self) -> None:
         client = MetaClient("token-test")

@@ -33,6 +33,10 @@ INSTAGRAM_PUBLISH_RETRY_DELAYS_SECONDS = (5.0, 10.0, 20.0)
 # Unpublished Page photo uploads can fail with Meta's intermittent HTTP 500 /
 # code 1. A repeat creates another unpublished photo; the first one is unused.
 FACEBOOK_PHOTO_UPLOAD_RETRY_DELAYS_SECONDS = (5.0, 15.0, 30.0)
+# video_reels start/finish can return HTTP 500 code 2 ("unexpected error",
+# is_transient true). Retry the same request; finish is not repeated once the
+# video id from start is already visible.
+FACEBOOK_REEL_RETRY_DELAYS_SECONDS = (5.0, 15.0, 30.0)
 # rupload can reject a fresh container with "not in the status to upload a video".
 # That container will not accept bytes; create a new one, then host via Facebook.
 INSTAGRAM_CONTAINER_UPLOAD_ATTEMPTS = 3
@@ -139,6 +143,23 @@ def is_meta_transient_unknown_error(exc: MetaError) -> bool:
     code = payload.get("code")
     message = str(payload.get("message") or "").casefold()
     return code == 1 and "unknown error" in message
+
+
+def is_meta_retryable_transient_error(exc: MetaError) -> bool:
+    """True when a Graph HTTP 500 is safe to send again.
+
+    Covers the older code 1 / subcode 99 unknown error and code 2
+    ("An unexpected error has occurred"), including responses Meta marks
+    ``is_transient``.
+    """
+    if is_meta_transient_unknown_error(exc):
+        return True
+    if exc.http_status != 500:
+        return False
+    payload = exc.payload or {}
+    if payload.get("is_transient") is True:
+        return True
+    return payload.get("code") == 2
 
 
 def is_facebook_object_not_visible(exc: MetaError) -> bool:
@@ -1450,10 +1471,10 @@ class MetaClient:
         if not video_path and not video_url:
             raise MetaError("A local video file or public video URL is required")
 
-        start = self._request(
-            "POST",
-            f"{page_id}/video_reels",
-            body={"upload_phase": "start"},
+        start = self._post_video_reels_with_retry(
+            page_id,
+            {"upload_phase": "start"},
+            operation="Facebook Reel start",
         )
         video_id = start.get("video_id")
         upload_url = start.get("upload_url")
@@ -1489,15 +1510,7 @@ class MetaClient:
         else:
             finish["video_state"] = "PUBLISHED"
 
-        try:
-            self._request("POST", f"{page_id}/video_reels", body=finish)
-        except MetaError as exc:
-            if not is_meta_transient_unknown_error(exc):
-                raise
-            # Meta sometimes returns HTTP 500 / subcode 99 after the Reel was
-            # already scheduled. Verify the video_id from start before failing.
-            if not self.facebook_video_exists(video_id):
-                raise
+        self._finish_facebook_reel_with_retry(page_id, video_id, finish)
         if thumbnail_path is not None:
             try:
                 self.set_facebook_video_thumbnail(video_id, thumbnail_path)
@@ -1505,6 +1518,68 @@ class MetaClient:
                 # Thumbnail is best-effort after a recovered finish response.
                 pass
         return video_id
+
+    def _post_video_reels_with_retry(
+        self,
+        page_id: str,
+        body: dict[str, str],
+        *,
+        operation: str,
+    ) -> dict[str, Any]:
+        delays = FACEBOOK_REEL_RETRY_DELAYS_SECONDS
+        max_attempts = len(delays) + 1
+        for attempt in range(max_attempts):
+            try:
+                response = self._request(
+                    "POST",
+                    f"{page_id}/video_reels",
+                    body=body,
+                )
+            except MetaError as exc:
+                if (
+                    not is_meta_retryable_transient_error(exc)
+                    or attempt >= max_attempts - 1
+                ):
+                    raise
+                delay = delays[attempt]
+                print(
+                    f"{operation} hit a transient Meta error "
+                    f"(attempt {attempt + 1}/{max_attempts}); retrying in {delay:.0f}s"
+                )
+                time.sleep(delay)
+                continue
+            if not isinstance(response, dict):
+                raise MetaError(f"Meta Facebook Reel {operation} response is invalid")
+            return response
+        raise MetaError(f"Meta Facebook Reel {operation} failed")
+
+    def _finish_facebook_reel_with_retry(
+        self,
+        page_id: str,
+        video_id: str,
+        finish: dict[str, str],
+    ) -> None:
+        delays = FACEBOOK_REEL_RETRY_DELAYS_SECONDS
+        max_attempts = len(delays) + 1
+        for attempt in range(max_attempts):
+            try:
+                self._request("POST", f"{page_id}/video_reels", body=finish)
+                return
+            except MetaError as exc:
+                if not is_meta_retryable_transient_error(exc):
+                    raise
+                # Meta sometimes returns HTTP 500 after the Reel was already
+                # scheduled. Keep that video instead of finishing it again.
+                if self.facebook_video_exists(video_id):
+                    return
+                if attempt >= max_attempts - 1:
+                    raise
+                delay = delays[attempt]
+                print(
+                    "Facebook Reel finish hit a transient Meta error "
+                    f"(attempt {attempt + 1}/{max_attempts}); retrying in {delay:.0f}s"
+                )
+                time.sleep(delay)
 
     def facebook_video_exists(self, video_id: str) -> bool:
         """Return True when Graph can resolve ``video_id`` (published or scheduled)."""
