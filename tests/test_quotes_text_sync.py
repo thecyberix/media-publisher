@@ -353,6 +353,56 @@ class QuotesTextSyncLogicTests(unittest.TestCase):
         self.assertEqual(result.changes, [])
         sheets.batch_update_values.assert_not_called()
 
+    def test_sync_retries_ai_when_translation_cell_is_empty(self) -> None:
+        config = self._config()
+        sheets = MagicMock()
+        drive = MagicMock()
+        english_rows = [
+            EnglishQuoteRow(
+                day=21,
+                publish_date=date(2026, 12, 21),
+                date_label="21 Dec 2026",
+                english="A quote that failed last run",
+                previously_posted_on=None,
+                previously_posted_label="",
+            )
+        ]
+        dest = DestinationSheetRef(
+            spreadsheet_id="dest-dec",
+            spreadsheet_name="Dec 2026",
+            tab=SheetTab(sheet_id=1, title="Dec 2026"),
+        )
+        with (
+            patch(
+                "media_publisher.quotes_text_sync.load_english_quote_rows",
+                return_value=english_rows,
+            ),
+            patch(
+                "media_publisher.quotes_text_sync.resolve_destination_month_sheet",
+                return_value=dest,
+            ),
+            patch(
+                "media_publisher.quotes_text_sync._read_sheet_rows",
+                return_value=[
+                    ["Date", "English", "Translation", "Edited", "Ready", "Comment"],
+                    ["21 Dec 2026", "A quote that failed last run", "", "", "", ""],
+                ],
+            ),
+        ):
+            result = sync_month_quote_texts(
+                config=config,
+                sheets=sheets,
+                drive=drive,
+                year=2026,
+                month=12,
+                translate_fn=lambda text: "Превод",
+                ready_by_english={},
+            )
+        self.assertEqual(result.translated_count, 1)
+        written = sheets.batch_update_values.call_args[0][1]
+        values = {range_a1: cells[0][0] for range_a1, cells in written}
+        self.assertEqual(values["'Dec 2026'!C2"], "Превод")
+
     def test_sync_fills_ready_when_english_already_matches_archive(self) -> None:
         config = self._config()
         sheets = MagicMock()

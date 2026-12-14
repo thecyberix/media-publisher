@@ -1354,15 +1354,25 @@ def sync_month_quote_texts(
             and _normalize_text(existing_english) == _normalize_text(quote.english)
         )
         existing_ready = ""
+        existing_translation = ""
         if existing:
             existing_ready = (
                 extract_ready_text_from_row(existing[1], headers, config) or ""
             )
+            if columns["translation"] >= 0:
+                existing_translation = _cell(existing[1], columns["translation"])
         if english_unchanged and existing_ready:
             continue
-        if english_unchanged and lookup_ready_by_english(
-            quote.english, archive, exclude_date=quote.publish_date
-        ) is None:
+        # A failed AI call leaves Translation blank. Retry that row; a filled
+        # Translation stays put until the English changes or a Ready match appears.
+        if (
+            english_unchanged
+            and existing_translation
+            and lookup_ready_by_english(
+                quote.english, archive, exclude_date=quote.publish_date
+            )
+            is None
+        ):
             continue
 
         action = "updated" if existing else "added"
