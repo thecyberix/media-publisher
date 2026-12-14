@@ -688,9 +688,35 @@ class RagTranslateTests(unittest.TestCase):
         self.assertEqual(kwargs["headers"]["x-api-key"], "ant-key")
         self.assertIn("anthropic-version", kwargs["headers"])
         self.assertEqual(kwargs["json"]["model"], "claude-sonnet-4-6")
+        self.assertEqual(kwargs["json"]["temperature"], 0.2)
         self.assertEqual(kwargs["json"]["system"], "sys")
         self.assertEqual(kwargs["json"]["messages"][0]["role"], "user")
         self.assertTrue(str(fake_session.post.call_args.args[0]).endswith("/v1/messages"))
+
+    def test_sonnet_5_5_omits_temperature(self) -> None:
+        config = ChatConfig(
+            api_key="ant-key",
+            provider="anthropic",
+            model="claude-sonnet-5-5",
+        )
+        fake_response = MagicMock()
+        fake_response.status_code = 200
+        fake_response.json.return_value = {
+            "content": [{"type": "text", "text": "Цитат"}]
+        }
+        fake_session = MagicMock()
+        fake_session.post.return_value = fake_response
+
+        chat_completion(
+            [{"role": "user", "content": "quote"}],
+            config,
+            session=fake_session,
+        )
+        body = fake_session.post.call_args.kwargs["json"]
+        self.assertEqual(body["model"], "claude-sonnet-5-5")
+        self.assertNotIn("temperature", body)
+        self.assertNotIn("top_p", body)
+        self.assertNotIn("top_k", body)
 
     def test_chat_config_none_provider_raises(self) -> None:
         env = {

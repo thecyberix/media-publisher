@@ -611,6 +611,32 @@ def build_batch_messages(
     ]
 
 
+def claude_model_rejects_sampling(model: str) -> bool:
+    """Claude 4.7 and later, and every Claude 5 model, reject sampling fields.
+
+    Sending ``temperature``, ``top_p``, or ``top_k`` returns HTTP 400
+    (``temperature is deprecated for this model``). Earlier models still
+    accept ``temperature``.
+    """
+    match = re.search(
+        r"claude-(?:sonnet|opus|haiku|fable)-(\d+)(?:-(\d+))?",
+        (model or "").strip().casefold(),
+    )
+    if not match:
+        return False
+    major = int(match.group(1))
+    minor = int(match.group(2) or 0)
+    if major >= 5:
+        return True
+    return major == 4 and minor >= 7
+
+
+def _anthropic_sampling_fields(config: ChatConfig) -> dict[str, float]:
+    if claude_model_rejects_sampling(config.model):
+        return {}
+    return {"temperature": config.temperature}
+
+
 def _split_system_messages(
     messages: list[dict[str, str]],
 ) -> tuple[str | None, list[dict[str, str]]]:
@@ -692,7 +718,7 @@ def _anthropic_messages(
     body: dict[str, Any] = {
         "model": config.model,
         "max_tokens": config.max_tokens,
-        "temperature": config.temperature,
+        **_anthropic_sampling_fields(config),
         "messages": chat_messages,
     }
     if system:
@@ -843,7 +869,7 @@ def _anthropic_messages_multimodal(
     body: dict[str, Any] = {
         "model": config.model,
         "max_tokens": min(config.max_tokens, 1024),
-        "temperature": config.temperature,
+        **_anthropic_sampling_fields(config),
         "messages": messages,
     }
     response = session.post(
