@@ -1835,7 +1835,8 @@ class MetaClient:
         """Upload a Page photo that stays unpublished, retrying Meta's HTTP 500s.
 
         Only call this when ``published`` is false. Repeating a published photo
-        post can create a duplicate on the Page.
+        post can create a duplicate on the Page. Unpublished uploads retry
+        Meta's transient HTTP 500s, including code 2.
         """
         path = image_path.resolve()
         if not path.is_file():
@@ -1855,7 +1856,10 @@ class MetaClient:
                     files=files,
                 )
             except MetaError as exc:
-                if not is_meta_transient_unknown_error(exc) or attempt >= max_attempts - 1:
+                if (
+                    not is_meta_retryable_transient_error(exc)
+                    or attempt >= max_attempts - 1
+                ):
                     raise
                 delay = delays[attempt]
                 print(
@@ -2373,7 +2377,11 @@ class MetaClient:
         if message.strip():
             body["message"] = message.strip()
 
-        response = self._request("POST", f"{page_id}/feed", body=body)
+        response = self._post_feed_with_retry(
+            page_id,
+            body,
+            operation="Facebook draft post",
+        )
         post_id = response.get("id")
         if not isinstance(post_id, str) or not post_id:
             raise MetaError("Meta Facebook draft post response is missing post id")
@@ -2397,11 +2405,45 @@ class MetaClient:
         if message.strip():
             body["message"] = message.strip()
 
-        response = self._request("POST", f"{page_id}/feed", body=body)
+        response = self._post_feed_with_retry(
+            page_id,
+            body,
+            operation="Facebook feed schedule",
+        )
         post_id = response.get("id")
         if not isinstance(post_id, str) or not post_id:
             raise MetaError("Meta Facebook feed post response is missing post id")
         return post_id
+
+    def _post_feed_with_retry(
+        self,
+        page_id: str,
+        body: dict[str, str],
+        *,
+        operation: str,
+    ) -> dict[str, Any]:
+        delays = FACEBOOK_PHOTO_UPLOAD_RETRY_DELAYS_SECONDS
+        max_attempts = len(delays) + 1
+        for attempt in range(max_attempts):
+            try:
+                response = self._request("POST", f"{page_id}/feed", body=body)
+            except MetaError as exc:
+                if (
+                    not is_meta_retryable_transient_error(exc)
+                    or attempt >= max_attempts - 1
+                ):
+                    raise
+                delay = delays[attempt]
+                print(
+                    f"{operation} hit a transient Meta error "
+                    f"(attempt {attempt + 1}/{max_attempts}); retrying in {delay:.0f}s"
+                )
+                time.sleep(delay)
+                continue
+            if not isinstance(response, dict):
+                raise MetaError(f"Meta {operation} response is invalid")
+            return response
+        raise MetaError(f"Meta {operation} failed")
 
     def schedule_facebook_photo(
         self,

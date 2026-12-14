@@ -1311,6 +1311,99 @@ class PublisherWrapperTests(unittest.TestCase):
             [5.0, 15.0, 30.0],
         )
 
+    def test_upload_temporary_page_photo_retries_transient_code_2(self) -> None:
+        client = MetaClient("token-test")
+        transient = MetaError(
+            "Meta multipart POST page123/photos failed with HTTP 500",
+            http_status=500,
+            payload={
+                "message": "An unexpected error has occurred. Please retry your request later.",
+                "is_transient": True,
+                "code": 2,
+            },
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            image = Path(tmp) / "2026-12-14.jpg"
+            image.write_bytes(b"jpeg-bytes")
+            with (
+                patch.object(
+                    client,
+                    "_multipart_request",
+                    side_effect=[transient, {"id": "photo_1"}],
+                ) as upload_mock,
+                patch("media_publisher.publishers.meta.time.sleep") as sleep_mock,
+            ):
+                photo_id = client.upload_temporary_page_photo("page123", image)
+
+        self.assertEqual(photo_id, "photo_1")
+        self.assertEqual(upload_mock.call_count, 2)
+        sleep_mock.assert_called_once_with(5.0)
+
+    def test_schedule_facebook_feed_post_retries_transient_code_2(self) -> None:
+        client = MetaClient("token-test")
+        transient = MetaError(
+            "Meta POST page123/feed failed with HTTP 500",
+            http_status=500,
+            payload={
+                "message": "An unexpected error has occurred. Please retry your request later.",
+                "is_transient": True,
+                "code": 2,
+            },
+        )
+        now = datetime(2026, 12, 14, 6, 0, tzinfo=timezone.utc)
+        publish_at = now + timedelta(hours=2)
+        with (
+            patch.object(
+                client,
+                "_request",
+                side_effect=[transient, {"id": "post_1"}],
+            ) as request_mock,
+            patch(
+                "media_publisher.publishers.meta.validate_publish_at",
+                side_effect=lambda value, **kwargs: value,
+            ),
+            patch("media_publisher.publishers.meta.time.sleep") as sleep_mock,
+        ):
+            post_id = client.schedule_facebook_feed_post_with_photo(
+                page_id="page123",
+                message="Quote",
+                photo_id="photo_1",
+                publish_at=publish_at,
+            )
+
+        self.assertEqual(post_id, "post_1")
+        self.assertEqual(request_mock.call_count, 2)
+        self.assertEqual(request_mock.call_args.kwargs["body"]["unpublished_content_type"], "SCHEDULED")
+        sleep_mock.assert_called_once_with(5.0)
+
+    def test_schedule_facebook_feed_post_does_not_retry_non_transient_error(self) -> None:
+        client = MetaClient("token-test")
+        permanent = MetaError(
+            "Meta POST page123/feed failed with HTTP 400",
+            http_status=400,
+            payload={"code": 100, "message": "Invalid parameter"},
+        )
+        publish_at = datetime(2026, 12, 15, 6, 0, tzinfo=timezone.utc)
+        with (
+            patch.object(client, "_request", side_effect=permanent) as request_mock,
+            patch(
+                "media_publisher.publishers.meta.validate_publish_at",
+                side_effect=lambda value, **kwargs: value,
+            ),
+            patch("media_publisher.publishers.meta.time.sleep") as sleep_mock,
+            self.assertRaises(MetaError) as raised,
+        ):
+            client.schedule_facebook_feed_post_with_photo(
+                page_id="page123",
+                message="Quote",
+                photo_id="photo_1",
+                publish_at=publish_at,
+            )
+
+        self.assertIs(raised.exception, permanent)
+        self.assertEqual(request_mock.call_count, 1)
+        sleep_mock.assert_not_called()
+
     def test_publish_instagram_container_retries_when_media_is_not_ready(self) -> None:
         from media_publisher.publishers.meta import is_instagram_media_not_ready
 
