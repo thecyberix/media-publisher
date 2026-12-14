@@ -114,13 +114,10 @@ class CaptionPrefillTests(unittest.TestCase):
                 lines, ["Can We Bring", "the Dead", "Back to Life?"]
             )
 
-    def test_skips_when_no_english_sources(self) -> None:
+    def test_skips_when_thumbnail_has_no_caption(self) -> None:
         record: dict = {"pkgLink": "https://drive.google.com/drive/folders/abc"}
         with patch(
             "catalog_parser.translation.caption_prefill.extract_english_caption_from_thumbnail",
-            return_value=[],
-        ), patch(
-            "catalog_parser.translation.caption_prefill.extract_english_caption_from_drive_tn",
             return_value=[],
         ):
             result = translate_record_caption_if_needed(
@@ -132,46 +129,37 @@ class CaptionPrefillTests(unittest.TestCase):
         self.assertTrue(any("no English caption" in err for err in result.errors))
         self.assertNotIn("bgCaption", record)
 
-    def test_prefers_thumbnail_over_drive_tn(self) -> None:
+    def test_uses_thumbnail_lines_only(self) -> None:
         record = {
             "_originalThumbnailPath": "thumb.jpg",
             "pkgLink": "https://drive.google.com/drive/folders/abc",
         }
         with patch(
             "catalog_parser.translation.caption_prefill.extract_english_caption_from_thumbnail",
-            return_value=["FROM THUMB"],
-        ) as thumb, patch(
-            "catalog_parser.translation.caption_prefill.extract_english_caption_from_drive_tn",
-            return_value=["FROM DRIVE"],
-        ) as drive:
+            return_value=["Time To", "Rename", "Women's", "Day?"],
+        ) as thumb:
             lines, source = resolve_english_caption_lines(
                 record,
                 config=ChatConfig(api_key="test", provider="openai"),
-                drive_service=object(),
             )
-        self.assertEqual(lines, ["FROM THUMB"])
+        self.assertEqual(lines, ["Time To", "Rename", "Women's", "Day?"])
         self.assertEqual(source, "thumbnail")
         thumb.assert_called_once()
-        drive.assert_not_called()
 
-    def test_falls_back_to_drive_tn(self) -> None:
+    def test_does_not_read_the_tn_sheet_when_the_thumbnail_has_no_caption(self) -> None:
         record = {
             "pkgLink": "https://drive.google.com/drive/folders/abc",
         }
         with patch(
             "catalog_parser.translation.caption_prefill.extract_english_caption_from_thumbnail",
             return_value=[],
-        ), patch(
-            "catalog_parser.translation.caption_prefill.extract_english_caption_from_drive_tn",
-            return_value=["Drive Line"],
         ):
             lines, source = resolve_english_caption_lines(
                 record,
                 config=ChatConfig(api_key="test", provider="openai"),
-                drive_service=object(),
             )
-        self.assertEqual(lines, ["Drive Line"])
-        self.assertEqual(source, "drive_tn")
+        self.assertEqual(lines, [])
+        self.assertIsNone(source)
 
     def test_sets_bg_caption_with_stub_translator(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

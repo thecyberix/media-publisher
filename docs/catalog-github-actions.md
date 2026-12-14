@@ -194,7 +194,7 @@ These live under **Settings → Secrets and variables → Actions → Variables*
 |----------|-------------|
 | `AIRTABLE_URL` | Share URL for the live catalog table, e.g. `https://airtable.com/appbIH4wzW6ZRUnF5/tblji1RaFztkeDn04/viw2Xz3EENcDEmarw`. Base (`app…`) and table (`tbl…`) ids are parsed from it; the view segment is ignored. |
 | `TRANSLATION_PROVIDER` | `anthropic`, `openai`, or `none`. Unset: skip all AI translation. |
-| `TRANSLATION_MODEL` | Optional. Defaults to `claude-sonnet-4-6` (Anthropic) or `gpt-4o-mini` (OpenAI). |
+| `TRANSLATION_MODEL` | Optional. Defaults to `claude-sonnet-5-5` (Anthropic) or `gpt-4o-mini` (OpenAI). |
 | `WORKFLOW_PROFILES_JSON` | JSON object with `translators`, `editors`, and `timing_editors` arrays (see below). |
 | `VIDEO_SCHEDULE_DAYS` | Optional. Positive integer: days from the daily run until the next catalog video. Unset or `1` schedules tomorrow (previous default). `3` publishes a video every third day: the run fills `today + 3` unless another catalog video is already dated in that gap. |
 | `DRIVE_URL` | Parent Google Drive folder URL. Combined media, events, overrides, quotes, and thumbnail review use named subfolders (`Combined Media Files`, `Events`, `Overrides`, `Quotes`, `Thumbnails for approval`). SAVE SOIL end cards are `SaveSoilReel.jpeg` / `SaveSoilVideo.jpeg`, Inner Engineering end cards are `InnerEngineeringReel.jpg` / `InnerEngineeringVideo.jpeg`, and Sadhguru App end cards are `SadhguruAppReel.jpg` / `SadhguruAppVideo.jpg`, in `Overrides/Images`. Example: `https://drive.google.com/drive/folders/1hJZgKn2MwztFzzd7J3rGuh4xCg3su6cg`. |
@@ -226,10 +226,12 @@ Uses the **same Canva integration** as publishing (`CANVA_*` secrets →
 
 When there is **no Canva link**, ingest looks in the Video Folder for a Photoshop
 TN template (``.psd``, Photoshop mime type, or a ``TN_`` file with no suffix).
-If an artboard matches the catalog video aspect, ingest composites the design
+The size comes from the same package video combined media uses: the vertical
+export for a Reel or Short, and the horizontal export for a long-form video.
+If an artboard has that orientation, ingest composites the closest one
 **including English text** and uploads that JPEG to Airtable **Original Video
-Thumbnail**. Drive PSDs are still used later when generating the translated
-thumbnail at publish time.
+Thumbnail**. A 4:5 or 9:16 reel uses the portrait artboard. Drive PSDs are
+still used later when generating the translated thumbnail at publish time.
 
 | Secret | Description |
 |--------|-------------|
@@ -256,14 +258,14 @@ use and is not part of ingest.
 
 When ingest finds **no Canva link** and no matching Video Folder PSD, it does
 **not** write Original Video Thumbnail to Airtable. If the original-platform thumb
-still matches the catalog video aspect ratio, the file is uploaded to the Drive
+still has the same orientation as the catalog video, the file is uploaded to the Drive
 review folder. Standalone ingest sends one
 review email per ingest call; the daily orchestrator collects all queued review
 items across capacity fills and sends a single digest email for the run. Leftover
 **manual Canva** placeholders from older ingest runs stay in that folder until
 downloaded by hand.
 
-Each daily orchestrator run first uploads any leftover files in the Drive review folder's **Approved** subfolder into Airtable **Original Video Thumbnail** when that field is still empty (manual approvals). Drive copies are kept for visibility. When **Video caption translated** is empty, the same upload also fills it from the approved image (vision first, Drive TN fallback) using the ingest caption path — skipped when `TRANSLATION_PROVIDER` is `none`, and skipped for manual-Canva placeholders. Approved files must keep the `.review.jpg` filename created by the review queue (for example `Sample Video.review.jpg`).
+Each daily orchestrator run first uploads any leftover files in the Drive review folder's **Approved** subfolder into Airtable **Original Video Thumbnail** when that field is still empty (manual approvals). Drive copies are kept for visibility. When **Video caption translated** is empty, the same upload also fills it from the text on the approved image using the ingest caption path — skipped when `TRANSLATION_PROVIDER` is `none`, and skipped for manual-Canva placeholders. Approved files must keep the `.review.jpg` filename created by the review queue (for example `Sample Video.review.jpg`).
 
 After that, the same run vision-classifies remaining original-background files in the review folder root:
 
@@ -276,6 +278,16 @@ Ingest still uploads review-queue files to Drive and sends the review email for 
 Auto-sort is skipped when `TRANSLATION_PROVIDER` is `none` or no translation API key is configured.
 
 Uses the same `GOOGLE_SERVICE_ACCOUNT_JSON` secret as the rest of catalog-parser. The review folder is the `Thumbnails for approval` child of `DRIVE_URL`. Optional: `THUMBNAIL_REVIEW_APPROVED_SUBFOLDER`. Review emails need `GMAIL_SMTP_USER`, `GMAIL_SMTP_APP_PASSWORD`, and `NOTIFY_EMAIL` on the orchestrator / ingest job.
+
+### Captions on Translation done
+
+When the daily orchestrator detects videos that newly entered **Translation done**,
+it sends one digest email to `NOTIFY_EMAIL`. A video is included when its status
+changed to **Translation done**, and when the row was created already in that
+status. Each entry includes the title, the original caption read from **Original
+Video Thumbnail**, and **Video caption translated**. Needs the same
+`GMAIL_SMTP_*` / `NOTIFY_EMAIL` env as other catalog alerts, plus the translation
+API so the original caption can be read from the thumbnail.
 
 ### Missing prepared thumbnail on Editing done
 

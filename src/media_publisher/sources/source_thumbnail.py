@@ -37,6 +37,7 @@ INSTAGRAM_POST_RE = re.compile(
 YOUTUBE_THUMBNAIL_QUALITIES = ("maxresdefault", "hqdefault", "sddefault", "mqdefault")
 MIN_THUMBNAIL_WIDTH = 480
 MIN_THUMBNAIL_HEIGHT = 360
+# Kept for preview ranking. Thumbnail selection itself matches orientation.
 ASPECT_TOLERANCE = 0.02
 
 
@@ -154,10 +155,25 @@ def _save_jpeg(image: Image.Image, destination: Path) -> None:
     rgb.save(destination, format="JPEG", quality=95)
 
 
+def image_orientation(width: int, height: int) -> str:
+    """Portrait, landscape, or square. Thumbnail picks use this, not a tight aspect."""
+    if width <= 0 or height <= 0:
+        return ""
+    if width > height:
+        return "landscape"
+    if height > width:
+        return "portrait"
+    return "square"
+
+
 def aspects_match(width_a: int, height_a: int, width_b: int, height_b: int) -> bool:
-    if width_a <= 0 or height_a <= 0 or width_b <= 0 or height_b <= 0:
-        return False
-    return abs((width_a / height_a) - (width_b / height_b)) <= ASPECT_TOLERANCE
+    """True when both images share an orientation.
+
+    A 4:5 reel and a 9:16 thumbnail are both portrait, so they match. A 16:9
+    thumbnail does not.
+    """
+    orientation = image_orientation(width_a, height_a)
+    return bool(orientation) and orientation == image_orientation(width_b, height_b)
 
 
 def video_size_from_ytdlp_info(info: dict[str, Any]) -> tuple[int, int] | None:
@@ -205,18 +221,22 @@ def pick_matching_thumbnail_url(
         return None
 
     video_width, video_height = video_size
-    candidates: list[tuple[int, str]] = []
+    candidates: list[tuple[float, int, str]] = []
     for item in info.get("thumbnails") or []:
         width = item.get("width")
         height = item.get("height")
         url = item.get("url")
         if not width or not height or not isinstance(url, str) or not url.strip():
             continue
-        if aspects_match(video_width, video_height, int(width), int(height)):
-            candidates.append((int(width) * int(height), url.strip()))
+        width_value = int(width)
+        height_value = int(height)
+        if not aspects_match(video_width, video_height, width_value, height_value):
+            continue
+        distance = abs((video_width / video_height) - (width_value / height_value))
+        candidates.append((distance, -(width_value * height_value), url.strip()))
 
     if candidates:
-        return max(candidates, key=lambda row: row[0])[1]
+        return min(candidates)[2]
     return None
 
 

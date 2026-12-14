@@ -141,7 +141,9 @@ class DriveThumbnailTests(unittest.TestCase):
             }
         ]
 
-        def _stage_psd(_drive, _folder, *, destination, updated, thumbnail_field):
+        def _stage_psd(
+            _drive, _folder, *, destination, updated, thumbnail_field, video_type=None
+        ):
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_bytes(b"psd-jpeg")
             updated["_originalThumbnailPath"] = str(destination)

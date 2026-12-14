@@ -373,10 +373,10 @@ def _split_canva_urls_by_aspect(
     candidates: list[str],
     target_size: tuple[int, int],
 ) -> tuple[list[str], list[str], list[str]]:
-    """Split designs into aspect matches, unknown sizes, and mismatches.
+    """Split designs into orientation matches, unknown sizes, and mismatches.
 
     Matches are ordered by how close they are to ``target_size``. A known
-    mismatch is never treated as close enough.
+    opposite orientation is never treated as close enough.
     """
     target_width, target_height = target_size
     dimension_cache: dict[str, tuple[int, int] | None] = {}

@@ -279,6 +279,24 @@ class CanvaSelectionTests(unittest.TestCase):
             [portrait, landscape],
         )
 
+    def test_ordered_canva_urls_treats_four_by_five_as_portrait(self) -> None:
+        landscape = "https://www.canva.com/design/LAND/view"
+        reel = "https://www.canva.com/design/REEL/view"
+        feed = "https://www.canva.com/design/FEED/view"
+        with patch(
+            "catalog_parser.canva_selection.probe_canva_design_dimensions",
+            side_effect=lambda url, **_kwargs: {
+                landscape: (1920, 1080),
+                reel: (1080, 1920),
+                feed: (1080, 1350),
+            }[url],
+        ):
+            ordered = ordered_canva_urls(
+                [landscape, reel, feed],
+                target_size=(1080, 1350),
+            )
+        self.assertEqual(ordered[:2], [feed, reel])
+
 
 class DriveVideoSizeTests(unittest.TestCase):
     def test_video_size_from_drive_file_metadata(self) -> None:

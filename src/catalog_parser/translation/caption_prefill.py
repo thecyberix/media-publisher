@@ -1,17 +1,10 @@
-"""Ingest-time AI translation of Bulgarian video caption from thumbnail / Drive TN."""
+"""Ingest-time AI translation of the video caption from the uploaded thumbnail."""
 from __future__ import annotations
 
-import io
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from catalog_parser.drive_docs import (
-    GOOGLE_DOC_MIME_TYPE,
-    WORD_DOC_MIME_TYPE,
-    extract_drive_folder_id,
-    list_text_documents_in_folder,
-)
 from catalog_parser.translation.index import (
     DEFAULT_HOLDOUT_PATH,
     DEFAULT_METADATA_PAIRS_PATH,
@@ -26,13 +19,6 @@ from catalog_parser.translation.rag_translate import (
     extract_caption_lines_from_image_path,
     translate_metadata_field,
 )
-from googleapiclient.discovery import Resource
-from media_publisher.sources.tn_docx import (
-    TN_LABEL,
-    english_lines_for_render,
-    extract_labeled_table,
-    extract_tn_text,
-)
 
 
 @dataclass
@@ -40,7 +26,7 @@ class CaptionTranslateResult:
     ok: bool
     caption_translated: bool = False
     skipped: bool = False
-    source: str | None = None  # "thumbnail" | "drive_tn" | None
+    source: str | None = None  # "thumbnail" | None
     errors: list[str] = field(default_factory=list)
 
 
@@ -101,65 +87,15 @@ def extract_english_caption_from_thumbnail(
     )
 
 
-def _load_docx_from_drive_file(
-    drive_service: Resource,
-    document: dict[str, str],
-) -> Any | None:
-    from docx import Document
-
-    document_id = document.get("id")
-    mime_type = document.get("mimeType")
-    if not document_id or not mime_type:
-        return None
-    try:
-        if mime_type == WORD_DOC_MIME_TYPE:
-            content = drive_service.files().get_media(fileId=document_id).execute()
-            return Document(io.BytesIO(content))
-        if mime_type == GOOGLE_DOC_MIME_TYPE:
-            content = (
-                drive_service.files()
-                .export_media(fileId=document_id, mimeType=WORD_DOC_MIME_TYPE)
-                .execute()
-            )
-            return Document(io.BytesIO(content))
-    except Exception:
-        return None
-    return None
-
-
-def extract_english_caption_from_drive_tn(
-    drive_service: Resource | None,
-    folder_id: str | None,
-) -> list[str]:
-    if drive_service is None or not folder_id:
-        return []
-    try:
-        documents = list_text_documents_in_folder(drive_service, folder_id)
-    except Exception:
-        return []
-    for document in documents:
-        docx = _load_docx_from_drive_file(drive_service, document)
-        if docx is None:
-            continue
-        grid = extract_labeled_table(docx, TN_LABEL)
-        if grid is None:
-            continue
-        english = extract_tn_text(grid).get("english")
-        if isinstance(english, str) and english.strip():
-            return english_lines_for_render(english)
-    return []
-
-
 def resolve_english_caption_lines(
     record: dict[str, Any],
     *,
     config: ChatConfig,
-    drive_service: Resource | None = None,
 ) -> tuple[list[str], str | None]:
-    """Return (caption lines, source) with thumbnail vision first, Drive TN fallback.
+    """Return caption lines read from the thumbnail uploaded to Airtable.
 
     Canva covers include every designed overlay line. Other thumbnails keep only
-    the main caption block.
+    the main caption block. The Drive TN sheet is not a caption source.
     """
     try:
         vision_lines = extract_english_caption_from_thumbnail(record, config=config)
@@ -167,16 +103,6 @@ def resolve_english_caption_lines(
         vision_lines = []
     if vision_lines:
         return vision_lines, "thumbnail"
-
-    folder_link = record.get("pkgLink")
-    folder_id = (
-        extract_drive_folder_id(folder_link)
-        if isinstance(folder_link, str)
-        else None
-    )
-    drive_lines = extract_english_caption_from_drive_tn(drive_service, folder_id)
-    if drive_lines:
-        return drive_lines, "drive_tn"
     return [], None
 
 
@@ -189,7 +115,6 @@ def translate_record_caption_if_needed(
     pairs_path: Path = DEFAULT_METADATA_PAIRS_PATH,
     holdout_path: Path = DEFAULT_HOLDOUT_PATH,
     title_index_path: Path = DEFAULT_METADATA_TITLE_INDEX_PATH,
-    drive_service: Resource | None = None,
     enabled: bool | None = None,
 ) -> CaptionTranslateResult:
     """
@@ -211,7 +136,6 @@ def translate_record_caption_if_needed(
         lines, source = resolve_english_caption_lines(
             record,
             config=chat,
-            drive_service=drive_service,
         )
     except Exception as exc:  # noqa: BLE001 — ingest must continue
         return CaptionTranslateResult(
@@ -224,7 +148,7 @@ def translate_record_caption_if_needed(
         return CaptionTranslateResult(
             ok=True,
             skipped=True,
-            errors=["no English caption from thumbnail or Drive TN"],
+            errors=["no English caption on the thumbnail"],
         )
 
     if looks_like_manual_canva_placeholder(lines):

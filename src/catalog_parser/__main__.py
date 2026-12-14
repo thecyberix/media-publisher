@@ -348,7 +348,6 @@ def build_eligible_catalog_records(
             caption = translate_record_caption_if_needed(
                 record,
                 project_root=PROJECT_ROOT,
-                drive_service=drive_service if drive_docs_enabled else None,
             )
             if caption.skipped and not caption.errors:
                 print("  -> AI caption translate skipped")
@@ -442,6 +441,7 @@ def build_eligible_catalog_records(
                 canva_client=canva_client,
                 staging_dir=thumbnail_staging_dir,
                 catalog_peers=candidates,
+                video_type=video_type,
             )[0]
 
         if require_mixable_media:
@@ -1041,6 +1041,7 @@ def run_ingest(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int
                 drive_service,
                 docs_service,
                 canva_client=canva_client,
+                video_type=video_type,
             )
     else:
         smartcat_language = (

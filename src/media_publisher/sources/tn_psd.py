@@ -11,6 +11,8 @@ try:
 except ImportError as exc:  # pragma: no cover
     raise RuntimeError("TN PSD helpers require Pillow") from exc
 
+from media_publisher.sources.source_thumbnail import aspects_match as dimensions_match
+
 ASPECT_TOLERANCE = 0.02
 JUSTIFICATION_MAP = {0: "left", 1: "right", 2: "center", 3: "justify"}
 LINE_BREAK_CHARS = "\r\n\x03\n"
@@ -110,7 +112,8 @@ def aspect_ratio_label(width: int, height: int) -> str:
 
 
 def aspects_match(left: ImageSize, right: ImageSize) -> bool:
-    return abs(left.aspect - right.aspect) <= ASPECT_TOLERANCE
+    """True when both sizes share portrait, landscape, or square orientation."""
+    return dimensions_match(left.width, left.height, right.width, right.height)
 
 
 def read_pillow_size(path: Path) -> ImageSize | None:
@@ -210,7 +213,9 @@ def best_aspect_matches(
     original: ImageSize,
     candidates: list[ImageSize],
 ) -> list[ImageSize]:
-    return [item for item in candidates if aspects_match(original, item)]
+    """Same-orientation candidates, closest aspect first."""
+    matches = [item for item in candidates if aspects_match(original, item)]
+    return sorted(matches, key=lambda item: abs(item.aspect - original.aspect))
 
 
 def _psd_color_to_hex(fill_color: object) -> str:
@@ -588,11 +593,12 @@ def resolve_psd_target(path: Path, matched: ImageSize):
                 source=f"artboard:{layer.name}",
             )
             if aspects_match(matched, size):
-                matching.append(layer)
+                matching.append((abs(size.aspect - matched.aspect), layer))
         if not matching:
-            raise TnPsdError(f"No artboard matches aspect ratio for {path.name}")
+            raise TnPsdError(f"No artboard matches orientation for {path.name}")
 
-        def _artboard_rank(layer) -> tuple[int, int]:
+        def _artboard_rank(item):
+            distance, layer = item
             visible = 0 if getattr(layer, "visible", True) else 1
             left, top, right, bottom = layer.bbox
             on_canvas = (
@@ -601,9 +607,9 @@ def resolve_psd_target(path: Path, matched: ImageSize):
                 and left < int(psd.width)
                 and top < int(psd.height)
             )
-            return (visible, 0 if on_canvas else 1)
+            return (distance, visible, 0 if on_canvas else 1)
 
-        return sorted(matching, key=_artboard_rank)[0]
+        return sorted(matching, key=_artboard_rank)[0][1]
     return psd
 
 
@@ -679,7 +685,7 @@ def export_original_thumbnail_from_psd(
     video_width: int,
     video_height: int,
 ) -> Path:
-    """Rasterize the artboard matching the video aspect, including English type layers."""
+    """Rasterize the same-orientation artboard, including English type layers."""
     if not is_psd_file(psd_path):
         raise TnPsdError(f"Not a Photoshop file: {psd_path}")
     reference = ImageSize(
@@ -690,7 +696,8 @@ def export_original_thumbnail_from_psd(
     matches = best_aspect_matches(reference, collect_image_sizes(psd_path))
     if not matches:
         raise TnPsdError(
-            f"No PSD artboard matches {video_width}x{video_height} for {psd_path.name}"
+            f"No PSD artboard matches the orientation of {video_width}x{video_height} "
+            f"for {psd_path.name}"
         )
     image = composite_with_text(resolve_psd_target(psd_path, reference))
     destination.parent.mkdir(parents=True, exist_ok=True)

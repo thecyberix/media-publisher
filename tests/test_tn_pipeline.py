@@ -245,6 +245,18 @@ class TnHelperTests(unittest.TestCase):
         self.assertTrue(aspects_match(original, candidate))
         self.assertEqual(aspect_ratio_label(1280, 720), "16:9")
 
+    def test_portrait_video_uses_nine_by_sixteen_artboard(self) -> None:
+        video = ImageSize(1080, 1350, "drive-video")
+        landscape = ImageSize(1920, 1080, "artboard:YT")
+        portrait = ImageSize(1080, 1920, "artboard:Reel")
+        square = ImageSize(1080, 1080, "artboard:Square")
+        closer = ImageSize(1080, 1350, "artboard:Feed")
+        matches = best_aspect_matches(video, [landscape, portrait, square, closer])
+        self.assertEqual(
+            [item.source for item in matches],
+            ["artboard:Feed", "artboard:Reel"],
+        )
+
     def test_map_english_to_four_placeholder_lines(self) -> None:
         mapped = map_english_to_placeholder_lines(
             "Does Shiva Linga Look Like A Sexual Organ?",

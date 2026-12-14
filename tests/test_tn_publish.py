@@ -20,9 +20,10 @@ class ReferenceThumbnailSizeTests(unittest.TestCase):
         with patch(
             "catalog_parser.drive_video_size.video_size_from_pkg_folder",
             return_value=(1080, 1920),
-        ):
+        ) as size_mock:
             size = reference_thumbnail_size(
                 {
+                    "Type": "Reel",
                     "Original Video": "https://youtu.be/demo",
                     "Video Folder": "https://drive.google.com/drive/folders/folder123",
                 },
@@ -35,6 +36,11 @@ class ReferenceThumbnailSizeTests(unittest.TestCase):
         assert size is not None
         self.assertEqual((size.width, size.height), (1080, 1920))
         self.assertEqual(size.source, "drive-video")
+        size_mock.assert_called_once_with(
+            drive.drive_service,
+            "folder123",
+            video_type="Reel",
+        )
 
     def test_falls_back_to_original_video_dimensions(self) -> None:
         drive = MagicMock()

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import ANY, MagicMock, patch
 
 from catalog_parser.canva import is_canva_auth_error
 from catalog_parser.drive_thumbnail import (
@@ -151,7 +151,9 @@ class DriveThumbnailTests(unittest.TestCase):
             }
         ]
 
-        def _stage_psd(_drive, _folder, *, destination, updated, thumbnail_field):
+        def _stage_psd(
+            _drive, _folder, *, destination, updated, thumbnail_field, video_type=None
+        ):
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_bytes(b"psd-jpeg")
             updated["_originalThumbnailPath"] = str(destination)
@@ -555,6 +557,50 @@ class DriveThumbnailTests(unittest.TestCase):
         self.assertEqual(enriched[0]["ytThumbnailSource"], "canva-share-preview")
         with Image.open(enriched[0]["_originalThumbnailPath"]) as image:
             self.assertEqual(image.size, (1080, 1920))
+
+    def test_enrich_measures_the_vertical_export_for_a_reel(self) -> None:
+        import tempfile
+
+        records = [
+            {
+                "ctTitle": "Reel",
+                "ctLink": "https://youtu.be/abc",
+                "pkgLink": "https://drive.google.com/drive/folders/folder-reel",
+            }
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch(
+                "catalog_parser.drive_thumbnail.read_drive_fields_from_folder",
+                return_value={},
+            ):
+                with patch(
+                    "catalog_parser.drive_thumbnail._discover_canva_urls",
+                    return_value=[],
+                ):
+                    with patch(
+                        "catalog_parser.drive_thumbnail._try_stage_drive_psd_original",
+                        return_value=False,
+                    ):
+                        with patch(
+                            "catalog_parser.drive_thumbnail.download_original_platform_thumbnail",
+                        ):
+                            with patch(
+                                "catalog_parser.drive_thumbnail._original_thumbnail_matches_video_aspect",
+                                return_value=False,
+                            ):
+                                with patch(
+                                    "catalog_parser.drive_thumbnail.video_size_from_pkg_folder",
+                                    return_value=(1080, 1920),
+                                ) as size_mock:
+                                    enrich_records_with_original_video_thumbnails(
+                                        records,
+                                        MagicMock(),
+                                        None,
+                                        staging_dir=Path(tmp),
+                                        video_type="Reel",
+                                    )
+
+        size_mock.assert_called_with(ANY, "folder-reel", video_type="Reel")
 
     def test_enrich_records_uses_original_when_every_canva_aspect_mismatches(
         self,

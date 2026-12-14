@@ -53,6 +53,14 @@ class ThumbnailReviewTests(unittest.TestCase):
                 reference_height=720,
             )
         )
+        four_by_five = Image.new("RGB", (1080, 1350))
+        self.assertTrue(
+            thumbnail_matches_reference_aspect(
+                portrait,
+                reference_width=four_by_five.size[0],
+                reference_height=four_by_five.size[1],
+            )
+        )
 
     def test_format_review_email(self) -> None:
         from media_publisher.sources.thumbnail_review import ReviewQueueItem

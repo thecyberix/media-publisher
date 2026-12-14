@@ -99,7 +99,6 @@ def _upload_approved_local_thumbnail(
     local_path: Path,
     *,
     project_root: Path | None,
-    drive_service: Any | None,
     translate_captions: bool,
 ) -> tuple[str, str | None]:
     """Upload Original Video Thumbnail and optionally fill empty caption."""
@@ -114,7 +113,6 @@ def _upload_approved_local_thumbnail(
             record,
             local_path,
             project_root=project_root,
-            drive_service=drive_service,
         )
     return "skipped", "disabled"
 
@@ -125,7 +123,6 @@ def _translate_caption_for_approved_thumbnail(
     local_path: Path,
     *,
     project_root: Path | None,
-    drive_service: Any | None,
 ) -> tuple[str, str | None]:
     """Fill empty Video caption translated from the approved image (ingest parity).
 
@@ -152,7 +149,6 @@ def _translate_caption_for_approved_thumbnail(
         result = translate_record_caption_if_needed(
             catalog_record,
             project_root=project_root,
-            drive_service=drive_service,
         )
     except Exception as exc:  # noqa: BLE001 — approve must continue
         return "failed", str(exc)
@@ -459,7 +455,6 @@ def process_pending_review_thumbnails(
                                 record,
                                 local_path,
                                 project_root=project_root,
-                                drive_service=drive_service,
                                 translate_captions=translate_captions,
                             )
                         )
@@ -575,7 +570,6 @@ def process_approved_review_thumbnails(
                     record,
                     local_path,
                     project_root=project_root,
-                    drive_service=drive_service,
                     translate_captions=translate_captions,
                 )
                 action = "uploaded-approved"

@@ -77,7 +77,9 @@ class SourceThumbnailHelperTests(unittest.TestCase):
 
     def test_aspects_match(self) -> None:
         self.assertTrue(aspects_match(1920, 1080, 1280, 720))
+        self.assertTrue(aspects_match(1080, 1350, 1080, 1920))
         self.assertFalse(aspects_match(1080, 1920, 1280, 720))
+        self.assertFalse(aspects_match(1080, 1350, 1080, 1080))
 
     def test_video_size_from_ytdlp_info_prefers_best_format(self) -> None:
         info = {
@@ -99,6 +101,17 @@ class SourceThumbnailHelperTests(unittest.TestCase):
         }
         picked = pick_matching_thumbnail_url(info, (1276, 720))
         self.assertEqual(picked, "https://example.com/landscape.jpg")
+
+    def test_pick_matching_thumbnail_url_uses_portrait_for_four_by_five_video(self) -> None:
+        info = {
+            "thumbnails": [
+                {"width": 1920, "height": 1080, "url": "https://example.com/landscape.jpg"},
+                {"width": 1080, "height": 1920, "url": "https://example.com/portrait.jpg"},
+                {"width": 1080, "height": 1350, "url": "https://example.com/four-five.jpg"},
+            ],
+        }
+        picked = pick_matching_thumbnail_url(info, (1080, 1350))
+        self.assertEqual(picked, "https://example.com/four-five.jpg")
 
     def test_pick_best_thumbnail_url_prefers_largest_image(self) -> None:
         info = {

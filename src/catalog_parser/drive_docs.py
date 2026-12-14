@@ -371,6 +371,7 @@ def read_drive_fields_from_folder(
     *,
     original_video_url: str | None = None,
     resolve_video_size: bool = True,
+    video_type: str | None = None,
 ) -> dict[str, str | None]:
     documents = list_text_documents_in_folder(drive_service, folder_id)
     if not documents:
@@ -382,7 +383,11 @@ def read_drive_fields_from_folder(
     if resolve_video_size:
         from catalog_parser.drive_video_size import video_size_from_pkg_folder
 
-        target_size = video_size_from_pkg_folder(drive_service, folder_id)
+        target_size = video_size_from_pkg_folder(
+            drive_service,
+            folder_id,
+            video_type=video_type,
+        )
     last_error: str | None = None
     merged = {field: None for field in LABELED_TABLE_FIELDS.values()}
 

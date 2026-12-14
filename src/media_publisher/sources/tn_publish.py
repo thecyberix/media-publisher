@@ -11,6 +11,7 @@ from PIL import Image
 from media_publisher.sources.airtable import (
     FIELD_ORIGINAL_VIDEO,
     FIELD_ORIGINAL_VIDEO_THUMBNAIL,
+    FIELD_TYPE,
     FIELD_VIDEO_CAPTION_TRANSLATED,
     FIELD_VIDEO_FOLDER,
     catalog_title,
@@ -152,7 +153,13 @@ def reference_thumbnail_size(
     if drive is not None and resolved_folder_id:
         from catalog_parser.drive_video_size import video_size_from_pkg_folder
 
-        video_size = video_size_from_pkg_folder(drive.drive_service, resolved_folder_id)
+        record_type = record_fields.get(FIELD_TYPE)
+        video_type = record_type.strip() if isinstance(record_type, str) else None
+        video_size = video_size_from_pkg_folder(
+            drive.drive_service,
+            resolved_folder_id,
+            video_type=video_type or None,
+        )
         if video_size is not None:
             return ImageSize(
                 width=video_size[0],
@@ -202,7 +209,7 @@ def load_matching_drive_tn_template(
     cache_dir: Path,
     reference_size: ImageSize,
 ) -> DriveTnTemplate | None:
-    """Download the first Video Folder image whose aspect matches ``reference_size``.
+    """Download the first Video Folder image in the same orientation as ``reference_size``.
 
     PSD files are composited without text layers. Raster files are returned as RGB.
     """

@@ -254,6 +254,10 @@ class RagTranslateTests(unittest.TestCase):
         self.assertIn("Do not add words or lines", caption_prompt)
         self.assertIn("Изживейте", caption_prompt)
         self.assertIn("Ферментирали", caption_prompt)
+        self.assertIn("ALL CAPITALS", caption_prompt)
+        self.assertIn("line arrangement", caption_prompt)
+        self.assertIn("including a short function word that starts the line", caption_prompt)
+        self.assertNotIn("unless they start the line", caption_prompt)
         self.assertNotIn("one-word English line", caption_prompt)
         self.assertNotIn("same number of lines and line breaks", caption_prompt)
         messages = build_metadata_messages(
@@ -262,6 +266,8 @@ class RagTranslateTests(unittest.TestCase):
             kind="caption",
         )
         self.assertIn("Изживейте", messages[1]["content"])
+        self.assertIn("ALL CAPITALS", messages[1]["content"])
+        self.assertIn("line arrangement", messages[1]["content"])
         self.assertNotIn("exact number of lines", messages[1]["content"])
         self.assertIn("proper name inside the headline", CAPTION_EXTRACT_PROMPT)
         self.assertIn("entirely in capital letters", CAPTION_EXTRACT_PROMPT)
@@ -438,88 +444,8 @@ class RagTranslateTests(unittest.TestCase):
             "Потопете се в\nекстаза на\nПРОСВЕТЛЕНИЕТО",
         )
 
-        from catalog_parser.translation.rag_translate import (
-            match_source_line_casing,
-            parse_caption_lines_json,
-        )
+        from catalog_parser.translation.rag_translate import parse_caption_lines_json
 
-        self.assertEqual(
-            match_source_line_casing(
-                "BE JOYFUL\nALWAYS",
-                "бъдете радостни\nвинаги",
-            ),
-            "БЪДЕТЕ РАДОСТНИ\nВИНАГИ",
-        )
-        self.assertEqual(
-            match_source_line_casing(
-                "DID SHIVA\nSmoke Weed?",
-                "пушил ли е шива\nтрева?",
-            ),
-            "ПУШИЛ ЛИ Е ШИВА\nТрева?",
-        )
-        self.assertEqual(
-            match_source_line_casing(
-                "Be Joyful Always",
-                "бъдете радостни винаги",
-            ),
-            "Бъдете Радостни Винаги",
-        )
-        self.assertEqual(
-            match_source_line_casing(
-                "Life on the Edge",
-                "Живот На Ръба",
-            ),
-            "Живот на Ръба",
-        )
-        self.assertEqual(
-            match_source_line_casing(
-                "An Ideal Place to",
-                "Идеалното Място За",
-            ),
-            "Идеалното Място за",
-        )
-        self.assertEqual(
-            match_source_line_casing(
-                "To Celebrate Mahashivratri",
-                "за празнуване на махашиваратри",
-            ),
-            "За Празнуване на Махашиваратри",
-        )
-        self.assertEqual(
-            match_source_line_casing(
-                "Sadhguru in 2024\nLife on the Edge",
-                "Садгуру През 2024\nЖивот На Ръба",
-            ),
-            "Садгуру през 2024\nЖивот на Ръба",
-        )
-        self.assertEqual(
-            match_source_line_casing(
-                "Why Chilled\nWater\nIS NOT GOOD FOR YOU",
-                "Защо Изстудената\nвода\nне е добра за вас",
-            ),
-            "Защо Изстудената\nВода\nНЕ Е ДОБРА ЗА ВАС",
-        )
-        self.assertEqual(
-            match_source_line_casing(
-                "Can We Bring\nthe Dead\nBack to Life?",
-                "Можем ли да Върнем\nмъртвите\nОбратно към Живота?",
-            ),
-            "Можем ли да Върнем\nМъртвите\nОбратно към Живота?",
-        )
-        self.assertEqual(
-            match_source_line_casing(
-                "Living Fully\nVS HOLDING BACK",
-                "Да живееш пълноценно\nсрещу сдържането",
-            ),
-            "Да Живееш Пълноценно\nСРЕЩУ СДЪРЖАНЕТО",
-        )
-        self.assertEqual(
-            match_source_line_casing(
-                "Shiva\nA Compulsive\nLover\nSadhguru",
-                "Шива\nКомпулсивен\nЛюбовник",
-            ),
-            "Шива\nКомпулсивен\nЛюбовник",
-        )
         self.assertEqual(
             parse_caption_lines_json('["Line one", "Line two"]'),
             ["Line one", "Line two"],
@@ -811,12 +737,15 @@ class RagTranslateTests(unittest.TestCase):
             "TRANSLATION_PROVIDER": "anthropic",
             "TRANSLATION_API_KEY": "shared-key",
             "TRANSLATION_BASE_URL": "https://proxy.example/v1",
+            "TRANSLATION_MODEL": "",
+            "ANTHROPIC_MODEL": "",
             "ANTHROPIC_API_KEY": "",
             "OPENAI_API_KEY": "",
         }
         with patch.dict(os.environ, env, clear=False):
             config = chat_config_from_env()
         self.assertEqual(config.base_url, "https://api.anthropic.com")
+        self.assertEqual(config.model, "claude-sonnet-5-5")
 
     def test_chat_config_prefers_anthropic_when_key_set(self) -> None:
         env = {
@@ -891,9 +820,37 @@ class RagTranslateTests(unittest.TestCase):
             kind="caption",
         )
         self.assertIn("caption", caption_messages[1]["content"].lower())
-        self.assertIn("line", caption_messages[1]["content"].lower())
+        self.assertIn("line arrangement", caption_messages[1]["content"])
+        self.assertIn("ALL CAPITALS", caption_messages[1]["content"])
         self.assertIn("named person", caption_messages[1]["content"])
         self.assertIn("Keep proper names.", caption_messages[0]["content"])
+        self.assertIn("ALL CAPITALS", caption_messages[0]["content"])
+
+    def test_caption_translation_keeps_model_formatting(self) -> None:
+        from catalog_parser.translation.index import CorpusHit
+
+        class FakeIndex:
+            def retrieve(self, query_en: str, k: int = 8) -> list[CorpusHit]:
+                return []
+
+        config = OpenAIChatConfig(api_key="test-key", model="gpt-4o-mini")
+        model_text = "Може ли Сексът\nда бъде използван\nЗа Издигане на\nСъзнанието?"
+        fake_response = MagicMock()
+        fake_response.status_code = 200
+        fake_response.json.return_value = {
+            "choices": [{"message": {"content": model_text}}]
+        }
+        fake_session = MagicMock()
+        fake_session.post.return_value = fake_response
+
+        out = translate_metadata_field(
+            "Can Sex\nbe Used\nto Raise\nConsciousness?",
+            kind="caption",
+            index=FakeIndex(),
+            config=config,
+            session=fake_session,
+        )
+        self.assertEqual(out, model_text)
 
 
 if __name__ == "__main__":

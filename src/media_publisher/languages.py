@@ -39,7 +39,6 @@ class IngestLanguageConfig:
     quote_open: str
     quote_close: str
     letter_pattern: str
-    title_case_small_words: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -221,13 +220,6 @@ def _parse_ingest_config(language: str, raw: Any) -> IngestLanguageConfig | None
             raw, "quote_close", language=language, section="ingest"
         ),
         letter_pattern=letter_pattern,
-        title_case_small_words=_str_tuple(
-            raw,
-            "title_case_small_words",
-            language=language,
-            section="ingest",
-            allow_empty=True,
-        ),
     )
 
 

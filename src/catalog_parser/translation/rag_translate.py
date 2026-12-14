@@ -19,7 +19,7 @@ Provider = Literal["openai", "anthropic"]
 
 DEFAULT_OPENAI_MODEL = "gpt-4o-mini"
 DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1"
-DEFAULT_ANTHROPIC_MODEL = "claude-sonnet-4-6"
+DEFAULT_ANTHROPIC_MODEL = "claude-sonnet-5-5"
 DEFAULT_ANTHROPIC_BASE_URL = "https://api.anthropic.com"
 DEFAULT_ANTHROPIC_VERSION = "2023-06-01"
 DEFAULT_TOP_K = 8
@@ -30,31 +30,6 @@ DEFAULT_MAX_TOKENS = 4096
 # Back-compat aliases used by older imports / docs.
 DEFAULT_MODEL = DEFAULT_OPENAI_MODEL
 DEFAULT_BASE_URL = DEFAULT_OPENAI_BASE_URL
-
-_ENGLISH_TITLE_CASE_SMALL_WORDS = frozenset(
-    {
-        "a",
-        "an",
-        "the",
-        "and",
-        "or",
-        "but",
-        "of",
-        "on",
-        "in",
-        "to",
-        "for",
-        "at",
-        "by",
-        "from",
-        "with",
-        "as",
-        "into",
-        "over",
-        "vs",
-    }
-)
-
 
 def _target_language_name() -> str:
     from media_publisher.languages import selected_language
@@ -117,9 +92,21 @@ def metadata_description_system_prompt() -> str:
     )
 
 
-def _title_case_small_words() -> frozenset[str]:
-    extra = {word.casefold() for word in _ingest_config().title_case_small_words}
-    return _ENGLISH_TITLE_CASE_SMALL_WORDS | extra
+def caption_layout_instructions() -> str:
+    """Tell the model to match the English caption's case and line arrangement."""
+    return (
+        "Return the translation already formatted like the English caption. "
+        "Follow its line arrangement: words that sit together on an English "
+        "line stay together on the corresponding translated line, in the same "
+        "order. Do not join separate English rows into one line, and do not "
+        "split one English row onto extra lines. "
+        "Match the capitalization of each English line as printed. A line "
+        "written in ALL CAPITALS is translated in ALL CAPITALS. Where the "
+        "English capitalizes a word, capitalize the corresponding word. Where "
+        "the English leaves a word lowercase, leave the corresponding word "
+        "lowercase, including a short function word that starts the line. Do "
+        "not capitalize a word only because it begins the line."
+    )
 
 
 def metadata_caption_system_prompt() -> str:
@@ -137,6 +124,7 @@ def metadata_caption_system_prompt() -> str:
         "\"Изживейте\" / \"Мукти\". When a source row is translated, keep "
         "that translation on its own line. Rows \"Fermented\" / \"Foods\" stay "
         "\"Ферментирали\" / \"Храни\". "
+        f"{caption_layout_instructions()} "
         "Do not add credits, hashtags, logos, or explanations. Return only the "
         f"{name} caption text."
     )
@@ -414,134 +402,6 @@ def match_source_newlines(source: str, translation: str) -> str:
     if len(src_lines) <= 1:
         return " ".join(tr_lines)
     return "\n".join(_separate_matching_source_lines(src_lines, tr_lines))
-
-
-def _line_is_all_caps(line: str) -> bool:
-    letters = [ch for ch in line if ch.isalpha()]
-    return bool(letters) and all(ch.isupper() for ch in letters)
-
-
-# Short function words kept lowercase in mid-line title-style captions.
-
-
-def _line_is_title_case(line: str) -> bool:
-    words = [word for word in re.split(r"\s+", line.strip()) if word]
-    if not words:
-        return False
-    if len(words) == 1:
-        letters = [ch for ch in words[0] if ch.isalpha()]
-        if not letters or all(ch.isupper() for ch in letters):
-            return False
-        return letters[0].isupper() and all(ch.islower() for ch in letters[1:])
-    titled = 0
-    mid_small = 0
-    content_titled = 0
-    lowercase_content = 0
-    for index, word in enumerate(words):
-        letters = [ch for ch in word if ch.isalpha()]
-        if not letters:
-            continue
-        fold = "".join(letters).casefold()
-        is_small = fold in _title_case_small_words()
-        if letters[0].isupper() and all(ch.islower() for ch in letters[1:]):
-            titled += 1
-            if not is_small:
-                content_titled += 1
-        elif (
-            0 < index < len(words) - 1
-            and is_small
-            and all(ch.islower() for ch in letters)
-        ):
-            mid_small += 1
-        elif all(ch.islower() for ch in letters) and not is_small:
-            lowercase_content += 1
-    # Classic headline style: "Life on the Edge" / "Sadhguru in 2024"
-    if mid_small and titled >= 1:
-        return True
-    # Wrapped headline fragment: "the Dead" (article stays short; content is titled)
-    if content_titled >= 1 and lowercase_content == 0:
-        return True
-    return titled >= max(2, (len(words) + 1) // 2)
-
-
-def _alpha_fold(word: str) -> str:
-    return "".join(ch for ch in word if ch.isalpha()).casefold()
-
-
-def _title_case_token(word: str) -> str:
-    letters = [ch for ch in word if ch.isalpha()]
-    if not letters:
-        return word
-    chars = list(word)
-    seen_letter = False
-    for index, ch in enumerate(chars):
-        if ch.isalpha():
-            chars[index] = ch.upper() if not seen_letter else ch.lower()
-            seen_letter = True
-    return "".join(chars)
-
-
-def _lower_alpha_token(word: str) -> str:
-    return "".join(ch.lower() if ch.isalpha() else ch for ch in word)
-
-
-def _to_title_case_words(line: str) -> str:
-    """Title-case words; keep short prepositions/articles lowercase.
-
-    A function word stays lowercase everywhere except the first word of the
-    line, including when it is the last word ("An Ideal Place to").
-    """
-    raw_parts = re.split(r"(\s+)", line)
-    token_indexes = [
-        index
-        for index, part in enumerate(raw_parts)
-        if part and not part.isspace()
-    ]
-    first_token = token_indexes[0] if token_indexes else None
-
-    parts: list[str] = []
-    for index, word in enumerate(raw_parts):
-        if not word or word.isspace():
-            parts.append(word)
-            continue
-        if not _alpha_fold(word):
-            parts.append(word)
-            continue
-        titled = _title_case_token(word)
-        fold = _alpha_fold(titled)
-        # Lowercase short function words after the first token
-        # (so "in 2024" / "на Ръба" / "Място за" stay lowercase).
-        if fold in _title_case_small_words() and index != first_token:
-            parts.append(_lower_alpha_token(titled))
-        else:
-            parts.append(titled)
-    return "".join(parts)
-
-
-def match_source_line_casing(source: str, translation: str) -> str:
-    """Match per-line casing style of the English caption source."""
-    src = (source or "").replace("\r\n", "\n").replace("\r", "\n")
-    tr = (translation or "").replace("\r\n", "\n").replace("\r", "\n")
-    src_lines = [line for line in src.split("\n") if line.strip()]
-    tr_lines = [line.strip() for line in tr.split("\n") if line.strip()]
-    if not src_lines or not tr_lines:
-        return tr.strip()
-
-    out: list[str] = []
-    for index, tr_line in enumerate(tr_lines):
-        if not tr_line:
-            continue
-        if index >= len(src_lines):
-            out.append(tr_line)
-            continue
-        src_line = src_lines[index]
-        if _line_is_all_caps(src_line):
-            out.append(tr_line.upper())
-        elif _line_is_title_case(src_line):
-            out.append(_to_title_case_words(tr_line))
-        else:
-            out.append(tr_line)
-    return "\n".join(out)
 
 
 def _ensure_bg_opening_quote(text: str) -> str:
@@ -1404,6 +1264,7 @@ def build_metadata_messages(
             "\"Изживейте\" / \"Мукти\". When a source row is translated, keep "
             "that translation on its own line. Rows \"Fermented\" / \"Foods\" "
             "stay \"Ферментирали\" / \"Храни\".\n"
+            f"{caption_layout_instructions()}\n"
             "Do not add credits, hashtags, or logos.\n\n"
         )
     else:
@@ -1466,9 +1327,6 @@ def translate_metadata_field(
     translated = chat_completion(messages, field_config, session=session).strip()
     if not translated:
         raise RuntimeError(f"Empty {kind} translation returned by model")
-    if kind == "caption":
-        translated = match_source_newlines(text, translated)
-        translated = match_source_line_casing(text, translated)
     return translated
 
 

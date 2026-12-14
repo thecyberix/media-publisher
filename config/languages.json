@@ -39,31 +39,7 @@
       "aliases": ["bg", "bul", "bulgarian"],
       "quote_open": "„",
       "quote_close": "“",
-      "letter_pattern": "[\\u0400-\\u04FF]",
-      "title_case_small_words": [
-        "на",
-        "от",
-        "в",
-        "във",
-        "с",
-        "със",
-        "и",
-        "или",
-        "а",
-        "но",
-        "за",
-        "до",
-        "по",
-        "към",
-        "при",
-        "без",
-        "през",
-        "като",
-        "че",
-        "ли",
-        "да",
-        "не"
-      ]
+      "letter_pattern": "[\\u0400-\\u04FF]"
     },
     "publish": {
       "display_name": "Садгуру",

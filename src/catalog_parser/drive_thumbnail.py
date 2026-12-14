@@ -304,10 +304,15 @@ def _discover_canva_urls(
     original_video_url: str | None = None,
     target_size: tuple[int, int] | None = None,
     target_size_resolved: bool = False,
+    video_type: str | None = None,
 ) -> list[str]:
     """Every Canva design in the package, matching video aspect first."""
     if not target_size_resolved:
-        target_size = video_size_from_pkg_folder(drive_service, folder_id)
+        target_size = video_size_from_pkg_folder(
+            drive_service,
+            folder_id,
+            video_type=video_type,
+        )
     return ordered_canva_urls(
         _candidate_canva_urls(drive_service, docs_service, folder_id, fields),
         target_size=target_size,
@@ -322,10 +327,15 @@ def _discover_canva_url(
     fields: dict[str, str | None],
     *,
     original_video_url: str | None = None,
+    video_type: str | None = None,
 ) -> str | None:
     return select_canva_url(
         _candidate_canva_urls(drive_service, docs_service, folder_id, fields),
-        target_size=video_size_from_pkg_folder(drive_service, folder_id),
+        target_size=_package_video_size(
+            drive_service,
+            folder_id,
+            video_type=video_type,
+        ),
         original_video_url=original_video_url,
     )
 
@@ -357,20 +367,62 @@ def resolve_canva_design_drive_url(
         )
         return select_canva_url(
             urls,
-            target_size=_package_video_size(drive_service, folder_id),
+            target_size=_package_video_size(
+                drive_service,
+                folder_id,
+                video_type=_thumbnail_video_type(record_fields, None),
+            ),
             original_video_url=original_video_url,
         )
     except Exception:
         return None
 
 
+def _coerce_video_type(value: Any) -> str | None:
+    """Return Reel, Short, or Video from an ingest type or an Airtable Type."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    token = value.strip().splitlines()[0].strip()
+    from catalog_parser.parser import parse_video_type
+
+    try:
+        return parse_video_type(token)
+    except ValueError:
+        return None
+
+
+def _thumbnail_video_type(
+    record: dict[str, Any] | None,
+    video_type: str | None,
+) -> str | None:
+    """Type used to choose the vertical reel or horizontal long-form file."""
+    coerced = _coerce_video_type(video_type)
+    if coerced is not None:
+        return coerced
+    if record is None:
+        return None
+    from catalog_parser.translation.prefill import resolve_record_type
+
+    return _coerce_video_type(resolve_record_type(record))
+
+
 def _package_video_size(
     drive_service: Any,
     folder_id: str,
+    *,
+    video_type: str | None = None,
 ) -> tuple[int, int] | None:
-    """Width and height of the package video, for Canva aspect selection."""
+    """Width and height of the mix video for this type.
+
+    Reels and Shorts use the vertical export. Long-form videos use the
+    horizontal export. That is the same file combined media mixes.
+    """
     try:
-        size = video_size_from_pkg_folder(drive_service, folder_id)
+        size = video_size_from_pkg_folder(
+            drive_service,
+            folder_id,
+            video_type=video_type,
+        )
     except Exception:
         return None
     if (
@@ -392,6 +444,7 @@ def resolve_original_video_thumbnail(
     *,
     original_video_url: str | None = None,
     canva_client: CanvaClient | None = None,
+    video_type: str | None = None,
 ) -> tuple[list[dict[str, str]] | None, str | None]:
     """Resolve an Original Video Thumbnail attachment for ingest.
 
@@ -405,6 +458,7 @@ def resolve_original_video_thumbnail(
             drive_service,
             docs_service,
             folder_id,
+            video_type=video_type,
         )
     except Exception:
         fields = {}
@@ -415,6 +469,7 @@ def resolve_original_video_thumbnail(
         folder_id,
         fields,
         original_video_url=original_video_url,
+        video_type=video_type,
     )
     if canva_url is None:
         return None, None
@@ -429,13 +484,29 @@ def has_original_video_thumbnail_source(
     drive_service: Resource,
     docs_service: Resource | None,
     folder_id: str,
+    *,
+    video_type: str | None = None,
 ) -> bool:
     """True when a Canva design is available for direct Original Thumbnail ingest."""
     try:
-        fields = read_drive_fields_from_folder(drive_service, docs_service, folder_id)
+        fields = read_drive_fields_from_folder(
+            drive_service,
+            docs_service,
+            folder_id,
+            video_type=video_type,
+        )
     except Exception:
         fields = {}
-    return _discover_canva_url(drive_service, docs_service, folder_id, fields) is not None
+    return (
+        _discover_canva_url(
+            drive_service,
+            docs_service,
+            folder_id,
+            fields,
+            video_type=video_type,
+        )
+        is not None
+    )
 
 
 def _luma_std(pixels: list[int]) -> tuple[float, float]:
@@ -577,12 +648,13 @@ def _stage_manual_canva_review_placeholder(
     folder_id: str,
     updated: dict[str, Any],
     thumbnail_field: str,
+    video_type: str | None = None,
 ) -> None:
     from media_publisher.sources.thumbnail_review import (
         write_manual_canva_review_placeholder,
     )
 
-    size = video_size_from_pkg_folder(drive_service, folder_id)
+    size = _package_video_size(drive_service, folder_id, video_type=video_type)
     write_manual_canva_review_placeholder(
         destination,
         canva_url=canva_url,
@@ -642,11 +714,17 @@ def _original_thumbnail_matches_video_aspect(
     drive_service: Resource,
     folder_id: str,
     thumbnail_path: Path,
+    *,
+    video_type: str | None = None,
 ) -> bool:
     from media_publisher.sources.source_thumbnail import aspects_match
     from PIL import Image
 
-    video_size = video_size_from_pkg_folder(drive_service, folder_id)
+    video_size = _package_video_size(
+        drive_service,
+        folder_id,
+        video_type=video_type,
+    )
     if video_size is None:
         return False
     with Image.open(thumbnail_path) as image:
@@ -661,6 +739,7 @@ def _thumbnail_aspect_mismatches_video(
     *,
     video_size: tuple[int, int] | None = None,
     video_size_resolved: bool = False,
+    video_type: str | None = None,
 ) -> bool:
     """True only when the video size is known and the image aspect differs.
 
@@ -671,7 +750,11 @@ def _thumbnail_aspect_mismatches_video(
 
     if not video_size_resolved:
         try:
-            video_size = video_size_from_pkg_folder(drive_service, folder_id)
+            video_size = _package_video_size(
+                drive_service,
+                folder_id,
+                video_type=video_type,
+            )
         except Exception:
             return False
     if video_size is None:
@@ -712,10 +795,9 @@ def _try_stage_drive_psd_original(
     destination: Path,
     updated: dict[str, Any],
     thumbnail_field: str,
+    video_type: str | None = None,
 ) -> bool:
     """Composite a matching Video Folder PSD (with text) for Airtable upload."""
-    from catalog_parser.drive_mix import find_video_and_audio_subfolder
-    from catalog_parser.drive_video_size import video_size_from_drive_file_metadata
     from media_publisher.sources.google_drive import GoogleDriveClient
     from media_publisher.sources.tn_psd import (
         TnPsdError,
@@ -723,11 +805,11 @@ def _try_stage_drive_psd_original(
         is_psd_file,
     )
 
-    try:
-        media = find_video_and_audio_subfolder(drive_service, folder_id)
-        video_size = video_size_from_drive_file_metadata(drive_service, media.video.id)
-    except Exception:
-        video_size = None
+    video_size = _package_video_size(
+        drive_service,
+        folder_id,
+        video_type=video_type,
+    )
     if video_size is None:
         return False
 
@@ -802,6 +884,7 @@ def _stage_original_thumbnail_for_ingest(
     thumbnail_field: str,
     canva_client: CanvaClient | None = None,
     canva_web_client: Any | None = None,
+    video_type: str | None = None,
 ) -> None:
     """Stage original thumbnail for Airtable upload or Drive review.
 
@@ -812,7 +895,10 @@ def _stage_original_thumbnail_for_ingest(
     2. Original video thumbnail, only when no Canva design has that aspect.
     3. Every Canva download failed → manual-download placeholder for review
     4. No Canva → Video Folder PSD composite (English text included) uploaded
-       to Original Video Thumbnail when an artboard matches the video aspect
+       to Original Video Thumbnail. The target size is the vertical export for
+       a Reel or Short and the horizontal export for a long-form video, the
+       same file combined media mixes. An artboard of that orientation is used
+       (a 4:5 reel uses the 9:16 artboard).
     5. Otherwise matching-aspect original-platform thumbs are queued for review
 
     Canva OAuth failures raise (workflow should fail).
@@ -822,13 +908,19 @@ def _stage_original_thumbnail_for_ingest(
 
     fields: dict[str, str | None]
     try:
-        fields = read_drive_fields_from_folder(drive_service, docs_service, folder_id)
+        fields = read_drive_fields_from_folder(
+            drive_service,
+            docs_service,
+            folder_id,
+            video_type=video_type,
+        )
     except Exception:
         fields = {}
-    try:
-        video_size = video_size_from_pkg_folder(drive_service, folder_id)
-    except Exception:
-        video_size = None
+    video_size = _package_video_size(
+        drive_service,
+        folder_id,
+        video_type=video_type,
+    )
     canva_urls = _discover_canva_urls(
         drive_service,
         docs_service,
@@ -837,6 +929,7 @@ def _stage_original_thumbnail_for_ingest(
         original_video_url=source_url,
         target_size=video_size,
         target_size_resolved=True,
+        video_type=video_type,
     )
     if not canva_urls:
         single_url = _discover_canva_url(
@@ -845,6 +938,7 @@ def _stage_original_thumbnail_for_ingest(
             folder_id,
             fields,
             original_video_url=source_url,
+            video_type=video_type,
         )
         if single_url:
             canva_urls = [single_url]
@@ -872,6 +966,7 @@ def _stage_original_thumbnail_for_ingest(
                 destination,
                 video_size=video_size,
                 video_size_resolved=True,
+                video_type=video_type,
             ):
                 print(
                     "  -> Canva design aspect does not match the video; "
@@ -901,6 +996,7 @@ def _stage_original_thumbnail_for_ingest(
                     folder_id=folder_id,
                     updated=updated,
                     thumbnail_field=thumbnail_field,
+                    video_type=video_type,
                 )
                 return
             updated["_originalThumbnailPath"] = str(destination)
@@ -919,6 +1015,7 @@ def _stage_original_thumbnail_for_ingest(
             folder_id=folder_id,
             updated=updated,
             thumbnail_field=thumbnail_field,
+            video_type=video_type,
         )
         return
 
@@ -928,11 +1025,17 @@ def _stage_original_thumbnail_for_ingest(
         destination=destination,
         updated=updated,
         thumbnail_field=thumbnail_field,
+        video_type=video_type,
     ):
         return
 
     download_original_platform_thumbnail(source_url, destination)
-    if _original_thumbnail_matches_video_aspect(drive_service, folder_id, destination):
+    if _original_thumbnail_matches_video_aspect(
+        drive_service,
+        folder_id,
+        destination,
+        video_type=video_type,
+    ):
         updated["_thumbnailReviewPath"] = str(destination)
         updated.pop("_originalThumbnailPath", None)
         updated[f"{thumbnail_field}Source"] = "original-platform:review-queue"
@@ -957,6 +1060,7 @@ def enrich_records_with_original_video_thumbnails(
     thumbnail_field: str = DEFAULT_YT_THUMBNAIL_FIELD,
     staging_dir: Path | None = None,
     catalog_peers: list[dict[str, Any]] | None = None,
+    video_type: str | None = None,
 ) -> list[dict[str, Any]]:
     enriched: list[dict[str, Any]] = []
     total = len(records)
@@ -967,6 +1071,7 @@ def enrich_records_with_original_video_thumbnails(
         folder_link = updated.get(folder_link_field)
         label = updated.get("ctTitle")
         label_text = label if isinstance(label, str) and label else f"row {index}"
+        row_video_type = _thumbnail_video_type(updated, video_type)
         print(f"Thumbnail {index}/{total}: {label_text}")
 
         if not isinstance(folder_link, str) or not folder_link.strip():
@@ -1015,6 +1120,7 @@ def enrich_records_with_original_video_thumbnails(
                         thumbnail_field=thumbnail_field,
                         canva_client=canva_client,
                         canva_web_client=canva_web_client,
+                        video_type=row_video_type,
                     )
                 except DriveThumbnailError as primary_exc:
                     if is_canva_auth_error(primary_exc):
@@ -1044,6 +1150,7 @@ def enrich_records_with_original_video_thumbnails(
                         thumbnail_field=thumbnail_field,
                         canva_client=canva_client,
                         canva_web_client=canva_web_client,
+                        video_type=row_video_type,
                     )
                     updated["_originalThumbnailFallbackCtLink"] = peer_yt
                     updated.pop(f"{thumbnail_field}Error", None)
@@ -1057,6 +1164,7 @@ def enrich_records_with_original_video_thumbnails(
                 drive_service,
                 docs_service,
                 folder_id,
+                video_type=row_video_type,
             ):
                 if not source_url:
                     raise DriveThumbnailError(
@@ -1068,6 +1176,7 @@ def enrich_records_with_original_video_thumbnails(
                     folder_id,
                     original_video_url=source_url,
                     canva_client=canva_client,
+                    video_type=row_video_type,
                 )
                 updated[thumbnail_field] = attachment
                 updated[f"{thumbnail_field}Source"] = source
