@@ -934,17 +934,19 @@ def build_quote_translation_messages(
         "Preserve meaning and spiritual tone. Keep the quote concise and natural. "
         f"Use {name} quotation marks {ingest.quote_open}…{ingest.quote_close} "
         "when the English uses quotation marks. "
-        "Match the terminology and register of the example Ready translations. "
-        "Do not add attribution, explanations, or hashtags. "
+        "Match the terminology and form of address of the example Ready translations "
+        "in that single text. "
+        "Do not add attribution, hashtags, notes, alternatives, corrections, or a second draft. "
         f"Return only the {name} quote text."
     )
     user = (
         f"Translate this daily quote into {name}.\n"
-        "Use the examples only as style references unless one is the same quote.\n\n"
+        "Use the examples only as style references unless one is the same quote.\n"
+        "If the examples use a formal or plural address, use that address in the one translation you return.\n\n"
         f"Examples from prior approved quote translations:\n"
         f"{format_examples(examples)}\n\n"
         f"English quote:\n{english}\n\n"
-        f"Respond with {name} quote text only."
+        f"Respond with {name} quote text only, with no notes and no second version."
     )
     return [
         {"role": "system", "content": system},
@@ -962,6 +964,38 @@ def _ready_archive_for_translation(
         return load_ready_index_file(quotes_ready_index_path(project_root))
     except (OSError, json.JSONDecodeError):
         return {}
+
+
+_TRANSLATOR_NOTE_RE = re.compile(
+    r"(?im)^(?:note|забележка|correction|корекция)\s*[:：]"
+)
+
+
+def strip_quote_translator_notes(text: str) -> str:
+    """Keep one quote when the model adds a note and a second draft.
+
+    A response shaped as draft, then ``Note:``, then a final version keeps the
+    text after the note. A note with nothing after it is dropped.
+    """
+    raw = (text or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not raw:
+        return ""
+    paragraphs = [part.strip() for part in re.split(r"\n\s*\n", raw) if part.strip()]
+    before: list[str] = []
+    after: list[str] = []
+    saw_note = False
+    for paragraph in paragraphs:
+        if _TRANSLATOR_NOTE_RE.match(paragraph):
+            saw_note = True
+            continue
+        if saw_note:
+            after.append(paragraph)
+        else:
+            before.append(paragraph)
+    if not saw_note:
+        return raw
+    chosen = after or before
+    return "\n\n".join(chosen).strip()
 
 
 def translate_quote_text(
@@ -1009,10 +1043,12 @@ def translate_quote_text(
         examples = hits[:top_k]
 
     chat = chat_config_from_env()
-    translated = chat_completion(
-        build_quote_translation_messages(text, examples),
-        chat,
-    ).strip()
+    translated = strip_quote_translator_notes(
+        chat_completion(
+            build_quote_translation_messages(text, examples),
+            chat,
+        )
+    )
     if not translated:
         raise QuotesTextSyncError("Empty quote translation returned by the model")
     return translated

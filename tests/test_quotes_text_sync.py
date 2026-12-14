@@ -33,6 +33,7 @@ from media_publisher.quotes_text_sync import (
     quote_text_notify_recipients,
     reuse_source_comment,
     save_ready_index_file,
+    strip_quote_translator_notes,
     sync_month_quote_texts,
     translate_quote_text,
     year_workbook_name,
@@ -1191,6 +1192,7 @@ class QuotesTextSyncLogicTests(unittest.TestCase):
         captured: dict[str, object] = {}
 
         def fake_complete(messages, _config, session=None):
+            captured["system"] = messages[0]["content"]
             captured["user"] = messages[1]["content"]
             return "Нов превод"
 
@@ -1222,9 +1224,34 @@ class QuotesTextSyncLogicTests(unittest.TestCase):
         self.assertEqual(result, "Нов превод")
         metadata.assert_not_called()
         user = str(captured["user"])
+        system = str(captured["system"])
         self.assertIn("approved quote translations", user)
+        self.assertIn("no notes and no second version", user)
         self.assertIn("Радостта", user)
         self.assertNotIn("YouTube title", user)
+        self.assertIn("notes, alternatives, corrections, or a second draft", system)
+
+    def test_strip_quote_translator_notes_keeps_the_final_version(self) -> None:
+        raw = (
+            "Върши работата си с любов. Работата е любов в движение.\n\n"
+            "Note: matching the examples' register (formal plural), the final version:\n\n"
+            "Вършете работата си с любов. Работата е любов в движение."
+        )
+        self.assertEqual(
+            strip_quote_translator_notes(raw),
+            "Вършете работата си с любов. Работата е любов в движение.",
+        )
+
+    def test_strip_quote_translator_notes_drops_a_trailing_note(self) -> None:
+        raw = "Вършете работата си с любов.\n\nNote: formal plural."
+        self.assertEqual(
+            strip_quote_translator_notes(raw),
+            "Вършете работата си с любов.",
+        )
+
+    def test_strip_quote_translator_notes_leaves_a_plain_quote(self) -> None:
+        raw = "Вършете работата си с любов."
+        self.assertEqual(strip_quote_translator_notes(raw), raw)
 
     def test_translate_quote_text_returns_exact_ready_without_ai(self) -> None:
         archive = self._ready_archive()
