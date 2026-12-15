@@ -1,7 +1,7 @@
 """Comment on Instagram videos whose ending matches a configured end card.
 
-The comment comes from config/playlists.json for that card. Save Soil has no
-comment, so those videos are reported and left unchanged. A dry run prints
+The comment comes from config/playlists.json for that card. Save Soil and
+MahaShivRatri have no comment, so those videos are reported and left unchanged. A dry run prints
 the matches. Pass --apply to post. Pass --url to try one Instagram video
 before a full run. The run stops when Instagram rate-limits the request.
 This does not call Airtable.
@@ -23,11 +23,15 @@ sys.path.insert(0, str(ROOT / "src"))
 from catalog_parser.inner_engineering import (  # noqa: E402
     frame_looks_like_inner_engineering,
 )
+from catalog_parser.maha_shivaratri import (  # noqa: E402
+    frame_looks_like_maha_shivaratri,
+)
 from catalog_parser.miracle_of_mind import (  # noqa: E402
     frame_looks_like_miracle_of_mind,
 )
 from catalog_parser.playlists import (  # noqa: E402
     END_CARD_INNER_ENGINEERING,
+    END_CARD_MAHA_SHIVARATRI,
     END_CARD_MIRACLE_OF_MIND,
     END_CARD_SADHGURU_APP,
     END_CARD_SAVE_SOIL,
@@ -49,6 +53,7 @@ LOOKS_LIKE = {
     END_CARD_SAVE_SOIL: frame_looks_like_save_soil,
     END_CARD_MIRACLE_OF_MIND: frame_looks_like_miracle_of_mind,
     END_CARD_SADHGURU_APP: frame_looks_like_sadhguru_app,
+    END_CARD_MAHA_SHIVARATRI: frame_looks_like_maha_shivaratri,
 }
 DEFAULT_REPORT = ROOT / "output" / "instagram-end-card-comments.json"
 _IG_SHORTCODE = re.compile(r"instagram\.com/(?:p|reel|reels)/([A-Za-z0-9_-]+)", re.IGNORECASE)

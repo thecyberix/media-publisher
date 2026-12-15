@@ -1,7 +1,7 @@
 """Add published channel videos to the end-card playlists.
 
 Scans the last stretch of each upload on the authorized YouTube channel.
-Save Soil, Inner Engineering, Miracle of Mind, and Sadhguru App can match
+Save Soil, Inner Engineering, Miracle of Mind, Sadhguru App, and MahaShivRatri can match
 even when a thumbnail frame was appended after the card. A dry run prints the matches.
 Pass --apply to insert videos that are not already on the playlist.
 --apply reuses the report, so matches already found are inserted without
@@ -28,11 +28,15 @@ from catalog_parser.__main__ import load_env_file  # noqa: E402
 from catalog_parser.inner_engineering import (  # noqa: E402
     frame_looks_like_inner_engineering,
 )
+from catalog_parser.maha_shivaratri import (  # noqa: E402
+    frame_looks_like_maha_shivaratri,
+)
 from catalog_parser.miracle_of_mind import (  # noqa: E402
     frame_looks_like_miracle_of_mind,
 )
 from catalog_parser.playlists import (  # noqa: E402
     END_CARD_INNER_ENGINEERING,
+    END_CARD_MAHA_SHIVARATRI,
     END_CARD_MIRACLE_OF_MIND,
     END_CARD_SADHGURU_APP,
     END_CARD_SAVE_SOIL,
@@ -58,6 +62,7 @@ LOOKS_LIKE = {
     END_CARD_INNER_ENGINEERING: frame_looks_like_inner_engineering,
     END_CARD_MIRACLE_OF_MIND: frame_looks_like_miracle_of_mind,
     END_CARD_SADHGURU_APP: frame_looks_like_sadhguru_app,
+    END_CARD_MAHA_SHIVARATRI: frame_looks_like_maha_shivaratri,
 }
 DEFAULT_REPORT = ROOT / "output" / "youtube-end-card-playlists.json"
 

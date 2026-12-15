@@ -17,6 +17,7 @@ from catalog_parser.drive_combine import DriveCombineError, DriveMediaFile
 from catalog_parser.drive_mix import MixToDriveResult, _playlists_after_end_cards
 from catalog_parser.playlists import (
     END_CARD_INNER_ENGINEERING,
+    END_CARD_MAHA_SHIVARATRI,
     END_CARD_MIRACLE_OF_MIND,
     END_CARD_SADHGURU_APP,
     END_CARD_SAVE_SOIL,
@@ -131,6 +132,7 @@ class YoutubePlaylistTests(unittest.TestCase):
                     "приложението на Садгуру. За да получите връзка за свалянето му, "
                     'напишете "Приложение" в коментар отдолу.',
                 ),
+                ("МахаШиваРатри", END_CARD_MAHA_SHIVARATRI, None),
             ],
         )
         self.assertEqual(config.quote_playlist, "Цитати")
@@ -170,6 +172,7 @@ class YoutubePlaylistTests(unittest.TestCase):
                 ("PL-soil", "Спасете Почвата"),
                 ("PL-mom", "Чудото на Ума"),
                 ("PL-app", "Приложението на Садгуру"),
+                ("PL-msr", "МахаШиваРатри"),
             ],
         )
         self.assertEqual(
@@ -179,6 +182,7 @@ class YoutubePlaylistTests(unittest.TestCase):
                 END_CARD_SAVE_SOIL: "PL-soil",
                 END_CARD_MIRACLE_OF_MIND: "PL-mom",
                 END_CARD_SADHGURU_APP: "PL-app",
+                END_CARD_MAHA_SHIVARATRI: "PL-msr",
             },
         )
 
@@ -199,6 +203,12 @@ class YoutubePlaylistTests(unittest.TestCase):
         self.assertEqual(
             youtube_playlists([END_CARD_SADHGURU_APP], config=load_playlist_config()),
             ["Съзнателна Планета", "Приложението на Садгуру"],
+        )
+
+    def test_maha_shivaratri_card_adds_its_playlist(self) -> None:
+        self.assertEqual(
+            youtube_playlists([END_CARD_MAHA_SHIVARATRI], config=load_playlist_config()),
+            ["Съзнателна Планета", "МахаШиваРатри"],
         )
 
     def test_comment_is_posted_only_for_the_matching_playlist(self) -> None:
@@ -369,6 +379,9 @@ class EndCardPlaylistTests(unittest.TestCase):
             return_value=EndCardOverlay(video, False),
         ), patch(
             "catalog_parser.drive_mix.sadhguru_app_end_card_if_present",
+            return_value=EndCardOverlay(video, False),
+        ), patch(
+            "catalog_parser.drive_mix.maha_shivaratri_end_card_if_present",
             return_value=EndCardOverlay(video, False),
         ):
             playlists = _playlists_after_end_cards(
