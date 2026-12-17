@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import io
 import json
 import os
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest.mock import patch
 
@@ -13,11 +15,12 @@ from media_publisher.runtime_env import (
     CREDENTIAL_ENV_FILES,
     DAILY_PLAYLIST_SLOTS_RELATIVE_PATH,
     INITIAL_CREDENTIAL_JSON,
+    _github_api_request,
+    load_publish_timing,
     materialize_credentials,
     maybe_persist_canva_token,
     note_canva_token_baseline,
     parse_github_owner_repo,
-    load_publish_timing,
 )
 
 
@@ -277,6 +280,89 @@ class RuntimeEnvTests(unittest.TestCase):
             self.assertEqual(settings.airtable_table_name, "tblTestTable01")
             self.assertTrue((root / settings.youtube_token).exists())
             self.assertIn("from-env", (root / settings.youtube_token).read_text(encoding="utf-8"))
+
+
+def _github_http_error(code: int, body: str) -> urllib.error.HTTPError:
+    return urllib.error.HTTPError(
+        url="https://api.github.com/repos/org/repo/actions/secrets/CANVA_TOKEN_JSON",
+        code=code,
+        msg="error",
+        hdrs=None,
+        fp=io.BytesIO(body.encode("utf-8")),
+    )
+
+
+class GithubApiRetryTests(unittest.TestCase):
+    def test_retries_transient_server_error(self) -> None:
+        success = io.BytesIO(b'{"key":"ok"}')
+        success.close = lambda: None  # type: ignore[method-assign]
+        with (
+            patch(
+                "media_publisher.runtime_env.urllib.request.urlopen",
+                side_effect=[
+                    _github_http_error(500, '{"message":"Server Error","status":"500"}'),
+                    success,
+                ],
+            ) as urlopen,
+            patch("media_publisher.runtime_env.time.sleep") as sleep_mock,
+        ):
+            payload = _github_api_request(
+                "PUT",
+                "https://api.github.com/repos/org/repo/actions/secrets/CANVA_TOKEN_JSON",
+                token="pat",
+                body={"encrypted_value": "abc", "key_id": "1"},
+            )
+
+        self.assertEqual(payload, {"key": "ok"})
+        self.assertEqual(urlopen.call_count, 2)
+        sleep_mock.assert_called_once_with(5.0)
+
+    def test_does_not_retry_forbidden(self) -> None:
+        with (
+            patch(
+                "media_publisher.runtime_env.urllib.request.urlopen",
+                side_effect=_github_http_error(403, '{"message":"Resource not accessible"}'),
+            ) as urlopen,
+            patch("media_publisher.runtime_env.time.sleep") as sleep_mock,
+            self.assertRaises(RuntimeError) as raised,
+        ):
+            _github_api_request(
+                "PUT",
+                "https://api.github.com/repos/org/repo/actions/secrets/CANVA_TOKEN_JSON",
+                token="pat",
+                body={"encrypted_value": "abc", "key_id": "1"},
+            )
+
+        self.assertIn("Actions secrets: Read and write", str(raised.exception))
+        self.assertEqual(urlopen.call_count, 1)
+        sleep_mock.assert_not_called()
+
+    def test_reraises_after_transient_retries(self) -> None:
+        with (
+            patch(
+                "media_publisher.runtime_env.urllib.request.urlopen",
+                side_effect=[
+                    _github_http_error(500, '{"message":"Server Error"}'),
+                    _github_http_error(502, '{"message":"Bad Gateway"}'),
+                    _github_http_error(503, '{"message":"Unavailable"}'),
+                    _github_http_error(504, '{"message":"Gateway Timeout"}'),
+                ],
+            ) as urlopen,
+            patch("media_publisher.runtime_env.time.sleep") as sleep_mock,
+            self.assertRaises(RuntimeError) as raised,
+        ):
+            _github_api_request(
+                "GET",
+                "https://api.github.com/repos/org/repo/actions/secrets/public-key",
+                token="pat",
+            )
+
+        self.assertIn("GitHub API 504", str(raised.exception))
+        self.assertEqual(urlopen.call_count, 4)
+        self.assertEqual(
+            [call.args[0] for call in sleep_mock.call_args_list],
+            [5.0, 15.0, 30.0],
+        )
 
 
 if __name__ == "__main__":

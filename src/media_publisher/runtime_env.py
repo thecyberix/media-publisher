@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -32,6 +33,10 @@ DAILY_PLAYLIST_JSON_VARIABLE = "YOUTUBE_DAILY_PLAYLIST_JSON"
 PUBLISH_JSON_VARIABLE = "PUBLISH_JSON"
 CONFIG_SYNC_PAT_VARIABLE = "CONFIG_SYNC_PAT"
 GITHUB_API_VERSION = "2022-11-28"
+# Create-or-update secret and variable writes are safe to repeat. GitHub
+# occasionally returns a transient 5xx, as with the Canva token save on 17 Dec.
+GITHUB_API_RETRY_DELAYS_SECONDS = (5.0, 15.0, 30.0)
+_GITHUB_RETRYABLE_STATUS = frozenset({500, 502, 503, 504})
 _GITHUB_OWNER_REPO_RE = re.compile(
     r"github\.com[:/](?P<owner>[^/\s]+)/(?P<repo>[^/\s]+?)(?:\.git)?/?$",
     re.IGNORECASE,
@@ -248,33 +253,46 @@ def _github_api_request(
     body: dict[str, str] | None = None,
 ) -> dict[str, object]:
     payload = None if body is None else json.dumps(body).encode("utf-8")
-    request = urllib.request.Request(url, data=payload, method=method)
-    request.add_header("Authorization", f"Bearer {token}")
-    request.add_header("Accept", "application/vnd.github+json")
-    request.add_header("X-GitHub-Api-Version", GITHUB_API_VERSION)
-    if body is not None:
-        request.add_header("Content-Type", "application/json")
-    try:
-        with urllib.request.urlopen(request, timeout=60) as response:
-            raw = response.read()
-            if not raw:
-                return {}
-            parsed = json.loads(raw.decode("utf-8"))
-            return parsed if isinstance(parsed, dict) else {}
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace").strip()
-        message = f"GitHub API {exc.code} for {url}: {detail}"
-        if exc.code == 403 and "/actions/secrets/" in url:
-            message += (
-                " Ensure CONFIG_SYNC_PAT is a fine-grained PAT with "
-                "Actions secrets: Read and write on this repository."
-            )
-        elif exc.code == 403 and "/actions/variables/" in url:
-            message += (
-                " Ensure CONFIG_SYNC_PAT is a fine-grained PAT with "
-                "Variables: Read and write on this repository."
-            )
-        raise RuntimeError(message) from exc
+    delays = GITHUB_API_RETRY_DELAYS_SECONDS
+    max_attempts = len(delays) + 1
+    for attempt in range(max_attempts):
+        request = urllib.request.Request(url, data=payload, method=method)
+        request.add_header("Authorization", f"Bearer {token}")
+        request.add_header("Accept", "application/vnd.github+json")
+        request.add_header("X-GitHub-Api-Version", GITHUB_API_VERSION)
+        if body is not None:
+            request.add_header("Content-Type", "application/json")
+        try:
+            with urllib.request.urlopen(request, timeout=60) as response:
+                raw = response.read()
+                if not raw:
+                    return {}
+                parsed = json.loads(raw.decode("utf-8"))
+                return parsed if isinstance(parsed, dict) else {}
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace").strip()
+            message = f"GitHub API {exc.code} for {url}: {detail}"
+            if exc.code in _GITHUB_RETRYABLE_STATUS and attempt < max_attempts - 1:
+                delay = delays[attempt]
+                print(
+                    f"GitHub API {exc.code} for {url} "
+                    f"(attempt {attempt + 1}/{max_attempts}); retrying in {delay:.0f}s",
+                    flush=True,
+                )
+                time.sleep(delay)
+                continue
+            if exc.code == 403 and "/actions/secrets/" in url:
+                message += (
+                    " Ensure CONFIG_SYNC_PAT is a fine-grained PAT with "
+                    "Actions secrets: Read and write on this repository."
+                )
+            elif exc.code == 403 and "/actions/variables/" in url:
+                message += (
+                    " Ensure CONFIG_SYNC_PAT is a fine-grained PAT with "
+                    "Variables: Read and write on this repository."
+                )
+            raise RuntimeError(message) from exc
+    raise RuntimeError(f"GitHub API request failed for {url}")
 
 
 def _encrypt_github_secret(public_key_b64: str, secret_value: str) -> str:
