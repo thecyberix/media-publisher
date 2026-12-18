@@ -83,6 +83,7 @@ class EditingDoneThumbnailsTests(unittest.TestCase):
                     caption="Здраво\nСТОЙ",
                     canva_design="https://www.canva.com/design/ABC",
                     tn_template=None,
+                    video_type=TYPE_REEL,
                 ),
                 EditingDoneThumbCandidate(
                     record_id="rec2",
@@ -90,11 +91,18 @@ class EditingDoneThumbnailsTests(unittest.TestCase):
                     caption=None,
                     canva_design=None,
                     tn_template="https://drive.google.com/file/d/file123/view",
+                    video_type=TYPE_VIDEO,
                 ),
             ]
         )
         self.assertIn("2 video(s) with original thumbnail", subject)
+        self.assertIn(
+            "Use a vertical thumbnail for reels and a horizontal thumbnail for long-form videos.",
+            body,
+        )
         self.assertIn("Stand Firmly", body)
+        self.assertIn("Thumbnail orientation: vertical", body)
+        self.assertIn("Thumbnail orientation: horizontal", body)
         self.assertIn("Caption: Здраво", body)
         self.assertIn("            СТОЙ", body)
         self.assertNotIn("Translated:", body)
@@ -165,6 +173,7 @@ class EditingDoneThumbnailsTests(unittest.TestCase):
         candidates = send_mock.call_args.args[0]
         self.assertEqual(candidates[0].title, "Needs thumb")
         self.assertEqual(candidates[0].caption, "Трябва\nТУК")
+        self.assertEqual(candidates[0].video_type, TYPE_REEL)
         self.assertEqual(candidates[0].canva_design, "https://www.canva.com/design/XYZ")
         self.assertEqual(
             candidates[0].tn_template,

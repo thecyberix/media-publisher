@@ -38,6 +38,16 @@ class EditingDoneThumbCandidate:
     caption: str | None
     canva_design: str | None
     tn_template: str | None
+    video_type: str | None = None
+
+
+def thumbnail_orientation(video_type: str | None) -> str | None:
+    """Vertical for reels, horizontal for long-form videos."""
+    if video_type == TYPE_REEL:
+        return "vertical"
+    if video_type == TYPE_VIDEO:
+        return "horizontal"
+    return None
 
 
 def _caption_email_lines(caption: str) -> list[str]:
@@ -104,12 +114,16 @@ def format_editing_done_missing_prepared_thumbnails_email(
     lines = [
         "These videos entered Editing done with an Original Video Thumbnail.",
         "Prepare / confirm the Bulgarian thumbnail when ready.",
+        "Use a vertical thumbnail for reels and a horizontal thumbnail for long-form videos.",
         "",
         f"Count: {count}",
         "",
     ]
     for index, item in enumerate(candidates, start=1):
         lines.append(f"{index}. {item.title}")
+        orientation = thumbnail_orientation(item.video_type)
+        if orientation:
+            lines.append(f"   Thumbnail orientation: {orientation}")
         if item.caption:
             lines.extend(_caption_email_lines(item.caption))
         append_template_links(
@@ -182,6 +196,7 @@ def collect_editing_done_missing_prepared_thumbnails(
                     docs_service=docs_service,
                 ),
                 tn_template=resolve_tn_template_drive_url(drive_service, fields),
+                video_type=_field_text(fields.get(FIELD_TYPE)),
             )
         )
     return candidates
