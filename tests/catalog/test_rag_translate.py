@@ -846,6 +846,7 @@ class RagTranslateTests(unittest.TestCase):
             kind="caption",
         )
         self.assertIn("caption", caption_messages[1]["content"].lower())
+        self.assertIn("no notes and no second version", caption_messages[1]["content"])
         self.assertIn("line arrangement", caption_messages[1]["content"])
         self.assertIn("ALL CAPITALS", caption_messages[1]["content"])
         self.assertIn("named person", caption_messages[1]["content"])
@@ -877,6 +878,49 @@ class RagTranslateTests(unittest.TestCase):
             session=fake_session,
         )
         self.assertEqual(out, model_text)
+
+    def test_caption_translation_drops_an_unlabeled_note_and_keeps_the_revision(self) -> None:
+        from catalog_parser.translation.index import CorpusHit
+        from catalog_parser.translation.rag_translate import strip_translator_notes
+
+        noted = (
+            "Крайният\nоргазъм\n\n"
+            "Hmm, the English has three rows: \"The\" / \"Ultimate\" / \"Orgasm\". "
+            "Bulgarian has no separate article, so \"The\" does not need its own line. "
+            "Following the examples, \"Ultimate\" becomes \"Върховният\" and "
+            "\"Orgasm\" becomes \"оргазъм\".\n\n"
+            "Върховният\nОргазъм"
+        )
+        self.assertEqual(
+            strip_translator_notes(noted),
+            "Върховният\nОргазъм",
+        )
+        self.assertEqual(
+            strip_translator_notes("Върховният\nОргазъм"),
+            "Върховният\nОргазъм",
+        )
+
+        class FakeIndex:
+            def retrieve(self, query_en: str, k: int = 8) -> list[CorpusHit]:
+                return []
+
+        config = OpenAIChatConfig(api_key="test-key", model="gpt-4o-mini")
+        fake_response = MagicMock()
+        fake_response.status_code = 200
+        fake_response.json.return_value = {
+            "choices": [{"message": {"content": noted}}]
+        }
+        fake_session = MagicMock()
+        fake_session.post.return_value = fake_response
+
+        out = translate_metadata_field(
+            "The\nUltimate\nOrgasm",
+            kind="caption",
+            index=FakeIndex(),
+            config=config,
+            session=fake_session,
+        )
+        self.assertEqual(out, "Върховният\nОргазъм")
 
 
 if __name__ == "__main__":

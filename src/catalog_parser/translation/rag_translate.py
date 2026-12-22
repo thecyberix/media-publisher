@@ -125,7 +125,8 @@ def metadata_caption_system_prompt() -> str:
         "that translation on its own line. Rows \"Fermented\" / \"Foods\" stay "
         "\"Ферментирали\" / \"Храни\". "
         f"{caption_layout_instructions()} "
-        "Do not add credits, hashtags, logos, or explanations. Return only the "
+        "Do not add credits, hashtags, logos, notes, alternatives, corrections, "
+        "or a second draft. Return only the "
         f"{name} caption text."
     )
 
@@ -1291,7 +1292,7 @@ def build_metadata_messages(
             "that translation on its own line. Rows \"Fermented\" / \"Foods\" "
             "stay \"Ферментирали\" / \"Храни\".\n"
             f"{caption_layout_instructions()}\n"
-            "Do not add credits, hashtags, or logos.\n\n"
+            "Do not add credits, hashtags, logos, notes, or a second version.\n\n"
         )
     else:
         raise ValueError(f"Unsupported metadata kind: {kind!r}")
@@ -1300,12 +1301,71 @@ def build_metadata_messages(
         f"{instructions}"
         f"Examples from prior Sadhguru translations:\n{format_examples(examples)}\n\n"
         f"English {field_label}:\n{en_text}\n\n"
-        f"Respond with {name} {field_label} text only."
+        f"Respond with {name} {field_label} text only"
+        + (
+            ", with no notes and no second version."
+            if kind == "caption"
+            else "."
+        )
     )
     return [
         {"role": "system", "content": system},
         {"role": "user", "content": user},
     ]
+
+
+_LABELED_TRANSLATOR_NOTE_RE = re.compile(
+    r"(?im)^(?:note|забележка|correction|корекция)\s*[:：]"
+)
+
+
+def _is_english_commentary(paragraph: str) -> bool:
+    """True for an unlabeled English explanation between translation drafts.
+
+    Caption lines and proper names stay. A long Latin sentence that explains
+    the translation does not.
+    """
+    text = paragraph.strip()
+    if len(text) < 80:
+        return False
+    letters = [char for char in text if char.isalpha()]
+    if len(letters) < 40:
+        return False
+    latin = sum(1 for char in letters if "a" <= char.casefold() <= "z")
+    cyrillic = sum(1 for char in letters if "\u0400" <= char <= "\u04ff")
+    if latin < cyrillic * 2:
+        return False
+    return bool(re.search(r"[.!?]", text))
+
+
+def strip_translator_notes(text: str) -> str:
+    """Keep one translation when the model adds a note and a second draft.
+
+    A response shaped as draft, then a note, then a final version keeps the
+    text after the note. A note with nothing after it is dropped. Notes are
+    labeled (``Note:``) or an unlabeled English explanation.
+    """
+    raw = (text or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not raw:
+        return ""
+    paragraphs = [part.strip() for part in re.split(r"\n\s*\n", raw) if part.strip()]
+    before: list[str] = []
+    after: list[str] = []
+    saw_note = False
+    for paragraph in paragraphs:
+        if _LABELED_TRANSLATOR_NOTE_RE.match(paragraph) or _is_english_commentary(
+            paragraph
+        ):
+            saw_note = True
+            continue
+        if saw_note:
+            after.append(paragraph)
+        else:
+            before.append(paragraph)
+    if not saw_note:
+        return raw
+    chosen = after or before
+    return "\n\n".join(chosen).strip()
 
 
 def translate_metadata_field(
@@ -1350,7 +1410,9 @@ def translate_metadata_field(
             anthropic_version=config.anthropic_version,
         )
 
-    translated = chat_completion(messages, field_config, session=session).strip()
+    translated = strip_translator_notes(
+        chat_completion(messages, field_config, session=session)
+    )
     if not translated:
         raise RuntimeError(f"Empty {kind} translation returned by model")
     return translated

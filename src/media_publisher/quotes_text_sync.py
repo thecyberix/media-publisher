@@ -966,36 +966,11 @@ def _ready_archive_for_translation(
         return {}
 
 
-_TRANSLATOR_NOTE_RE = re.compile(
-    r"(?im)^(?:note|забележка|correction|корекция)\s*[:：]"
-)
-
-
 def strip_quote_translator_notes(text: str) -> str:
-    """Keep one quote when the model adds a note and a second draft.
+    """Keep one quote when the model adds a note and a second draft."""
+    from catalog_parser.translation.rag_translate import strip_translator_notes
 
-    A response shaped as draft, then ``Note:``, then a final version keeps the
-    text after the note. A note with nothing after it is dropped.
-    """
-    raw = (text or "").replace("\r\n", "\n").replace("\r", "\n").strip()
-    if not raw:
-        return ""
-    paragraphs = [part.strip() for part in re.split(r"\n\s*\n", raw) if part.strip()]
-    before: list[str] = []
-    after: list[str] = []
-    saw_note = False
-    for paragraph in paragraphs:
-        if _TRANSLATOR_NOTE_RE.match(paragraph):
-            saw_note = True
-            continue
-        if saw_note:
-            after.append(paragraph)
-        else:
-            before.append(paragraph)
-    if not saw_note:
-        return raw
-    chosen = after or before
-    return "\n\n".join(chosen).strip()
+    return strip_translator_notes(text)
 
 
 def translate_quote_text(
