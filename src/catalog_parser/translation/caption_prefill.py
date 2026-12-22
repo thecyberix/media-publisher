@@ -120,7 +120,7 @@ def translate_record_caption_if_needed(
     """
     Translate EN caption into bgCaption on the record.
 
-    Gated by TRANSLATION_PROVIDER (``none`` skips all AI) unless ``enabled`` is
+    Gated by TRANSLATION_JSON provider (``none`` skips all AI) unless ``enabled`` is
     passed explicitly.
     """
     if enabled is None:

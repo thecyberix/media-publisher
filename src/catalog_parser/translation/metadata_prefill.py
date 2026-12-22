@@ -109,7 +109,7 @@ def translate_record_metadata_if_needed(
     """
     Translate EN title/description into bgTitle / bgDescription on the record.
 
-    Gated by TRANSLATION_PROVIDER (``none`` skips all AI) unless ``enabled`` is
+    Gated by TRANSLATION_JSON provider (``none`` skips all AI) unless ``enabled`` is
     passed explicitly.
     """
     if enabled is None:

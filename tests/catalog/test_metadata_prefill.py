@@ -26,7 +26,7 @@ class MetadataPrefillTests(unittest.TestCase):
 
     def test_skips_when_translation_provider_is_none(self) -> None:
         record = {"ytTitle": "Hello", "ytDescription": "World"}
-        with patch.dict(os.environ, {"TRANSLATION_PROVIDER": "none"}, clear=False):
+        with patch.dict(os.environ, {"TRANSLATION_JSON": '{"provider": "none"}'}, clear=False):
             result = translate_record_metadata_if_needed(record)
         self.assertTrue(result.skipped)
         self.assertNotIn("bgTitle", record)

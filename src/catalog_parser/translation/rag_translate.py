@@ -20,6 +20,7 @@ Provider = Literal["openai", "anthropic"]
 DEFAULT_OPENAI_MODEL = "gpt-4o-mini"
 DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1"
 DEFAULT_ANTHROPIC_MODEL = "claude-sonnet-5-5"
+CAPTION_ANTHROPIC_MODEL = "claude-sonnet-5-6"
 DEFAULT_ANTHROPIC_BASE_URL = "https://api.anthropic.com"
 DEFAULT_ANTHROPIC_VERSION = "2023-06-01"
 DEFAULT_TOP_K = 8
@@ -193,7 +194,8 @@ CANVA_COVER_EXTRACT_PROMPT = (
 ALL_CAPS_RECORD_TYPES = frozenset({"reel", "short"})
 DEFAULT_METADATA_TOP_K = 8
 DEFAULT_METADATA_TITLE_MAX_TOKENS = 256
-DEFAULT_METADATA_DESCRIPTION_MAX_TOKENS = 2048
+# Caption translation uses Sonnet 5.6, whose thinking counts toward max_tokens.
+DEFAULT_METADATA_CAPTION_MAX_TOKENS = 4096
 
 
 def requires_all_caps(record_type: str | None) -> bool:
@@ -238,6 +240,8 @@ class ChatConfig:
     max_tokens: int = DEFAULT_MAX_TOKENS
     timeout_seconds: float = 120.0
     anthropic_version: str = DEFAULT_ANTHROPIC_VERSION
+    caption_model: str | None = None
+    caption_max_tokens: int | None = None
 
 
 # Back-compat name for callers/tests that still import OpenAIChatConfig.
@@ -256,18 +260,16 @@ def _first_env(*names: str, default: str = "") -> str:
     return default
 
 
+_DISABLED_PROVIDERS = frozenset(
+    {"none", "off", "disabled", "false", "0", "no"}
+)
+
+
 def translation_provider_disabled() -> bool:
-    raw = _env("TRANSLATION_PROVIDER").casefold()
-    if not raw:
+    settings = translation_settings_from_env()
+    if settings is None or not settings.provider:
         return True
-    return raw in {
-        "none",
-        "off",
-        "disabled",
-        "false",
-        "0",
-        "no",
-    }
+    return settings.provider in _DISABLED_PROVIDERS
 
 
 def translation_api_key_configured() -> bool:
@@ -278,23 +280,122 @@ def translation_api_key_configured() -> bool:
     )
 
 
+@dataclass(frozen=True)
+class TranslationSettings:
+    provider: str = ""
+    model: str | None = None
+    max_tokens: int | None = None
+    caption_model: str | None = None
+    caption_max_tokens: int | None = None
+
+
+def _translation_model_entry(value: Any, *, key: str) -> tuple[str | None, int | None]:
+    if isinstance(value, str):
+        model = value.strip()
+        if not model:
+            raise RuntimeError(f"TRANSLATION_JSON {key} model is empty")
+        return model, None
+    if not isinstance(value, dict):
+        raise RuntimeError(
+            f"TRANSLATION_JSON {key} must be a model name or an object "
+            'with "model" and "max_tokens"'
+        )
+    unknown = set(value) - {"model", "max_tokens"}
+    if unknown:
+        raise RuntimeError(
+            f"TRANSLATION_JSON {key} has unknown keys: {', '.join(sorted(unknown))}"
+        )
+    model = None
+    if "model" in value:
+        raw_model = value.get("model")
+        if not isinstance(raw_model, str) or not raw_model.strip():
+            raise RuntimeError(f"TRANSLATION_JSON {key}.model must be a model name")
+        model = raw_model.strip()
+    max_tokens = None
+    if "max_tokens" in value:
+        raw_tokens = value.get("max_tokens")
+        if isinstance(raw_tokens, bool) or not isinstance(raw_tokens, int) or raw_tokens < 1:
+            raise RuntimeError(
+                f"TRANSLATION_JSON {key}.max_tokens must be a positive integer"
+            )
+        max_tokens = raw_tokens
+    if model is None and max_tokens is None:
+        raise RuntimeError(
+            f"TRANSLATION_JSON {key} must set model, max_tokens, or both"
+        )
+    return model, max_tokens
+
+
+def translation_settings_from_env() -> TranslationSettings | None:
+    """Read TRANSLATION_JSON for the provider, models, and output caps.
+
+    Example:
+    {"provider": "anthropic",
+     "default": {"model": "claude-sonnet-5-5", "max_tokens": 4096},
+     "caption": {"model": "claude-sonnet-5-6", "max_tokens": 4096}}
+    """
+    raw = _env("TRANSLATION_JSON")
+    if not raw:
+        return None
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(
+            "TRANSLATION_JSON must be JSON with provider, default, and caption settings"
+        ) from exc
+    if not isinstance(parsed, dict):
+        raise RuntimeError(
+            "TRANSLATION_JSON must be a JSON object with provider, default, and caption settings"
+        )
+    unknown = set(parsed) - {"provider", "default", "caption"}
+    if unknown:
+        raise RuntimeError(
+            "TRANSLATION_JSON has unknown keys: " + ", ".join(sorted(unknown))
+        )
+    provider = ""
+    if "provider" in parsed:
+        raw_provider = parsed.get("provider")
+        if not isinstance(raw_provider, str) or not raw_provider.strip():
+            raise RuntimeError("TRANSLATION_JSON provider must be a provider name")
+        provider = raw_provider.strip().casefold()
+    model = None
+    max_tokens = None
+    caption_model = None
+    caption_max_tokens = None
+    if "default" in parsed:
+        model, max_tokens = _translation_model_entry(parsed["default"], key="default")
+    if "caption" in parsed:
+        caption_model, caption_max_tokens = _translation_model_entry(
+            parsed["caption"], key="caption"
+        )
+    return TranslationSettings(
+        provider=provider,
+        model=model,
+        max_tokens=max_tokens,
+        caption_model=caption_model,
+        caption_max_tokens=caption_max_tokens,
+    )
+
+
 def chat_config_from_env() -> ChatConfig:
     """
     Resolve chat provider from env.
 
-    Shared names (preferred): TRANSLATION_PROVIDER, TRANSLATION_API_KEY,
-    TRANSLATION_MODEL.
+    Shared names (preferred): TRANSLATION_JSON and TRANSLATION_API_KEY.
 
-    Provider-prefixed names still work as fallbacks. Requests always go to
-    the official Anthropic or OpenAI host.
+    TRANSLATION_JSON holds the provider and the default and caption models
+    with their output caps. Provider-prefixed names still work as fallbacks
+    for the default model. Requests always go to the official Anthropic or
+    OpenAI host.
 
-    TRANSLATION_PROVIDER=none disables AI translation and prefill.
+    A missing TRANSLATION_JSON, or provider none, disables AI translation.
     """
-    provider_raw = _env("TRANSLATION_PROVIDER").casefold()
-    if translation_provider_disabled():
+    settings = translation_settings_from_env()
+    if settings is None or settings.provider in _DISABLED_PROVIDERS or not settings.provider:
         raise RuntimeError(
-            "TRANSLATION_PROVIDER=none disables AI translation"
+            "TRANSLATION_JSON provider is unset or none, which disables AI translation"
         )
+    provider_raw = settings.provider
     common_key = _env("TRANSLATION_API_KEY")
     anthropic_key = _env("ANTHROPIC_API_KEY")
     openai_key = _env("OPENAI_API_KEY")
@@ -305,9 +406,11 @@ def chat_config_from_env() -> ChatConfig:
         provider = "openai"
     else:
         raise RuntimeError(
-            "Set TRANSLATION_PROVIDER to anthropic or openai for translation, "
+            "Set TRANSLATION_JSON provider to anthropic or openai for translation, "
             "or omit it to skip AI translation"
         )
+
+    max_tokens = settings.max_tokens or DEFAULT_MAX_TOKENS
 
     if provider == "anthropic":
         api_key = common_key or anthropic_key
@@ -315,15 +418,16 @@ def chat_config_from_env() -> ChatConfig:
             raise RuntimeError(
                 "TRANSLATION_API_KEY is required for Anthropic translation"
             )
-        model = (
-            _first_env("TRANSLATION_MODEL", "ANTHROPIC_MODEL")
-            or DEFAULT_ANTHROPIC_MODEL
-        )
+        model = settings.model or _env("ANTHROPIC_MODEL") or DEFAULT_ANTHROPIC_MODEL
         return ChatConfig(
             api_key=api_key,
             provider="anthropic",
             base_url=DEFAULT_ANTHROPIC_BASE_URL,
             model=model,
+            max_tokens=max_tokens,
+            caption_model=settings.caption_model or CAPTION_ANTHROPIC_MODEL,
+            caption_max_tokens=settings.caption_max_tokens
+            or DEFAULT_METADATA_CAPTION_MAX_TOKENS,
         )
 
     api_key = common_key or openai_key
@@ -331,12 +435,16 @@ def chat_config_from_env() -> ChatConfig:
         raise RuntimeError(
             "TRANSLATION_API_KEY is required for OpenAI-compatible translation"
         )
-    model = _first_env("TRANSLATION_MODEL", "OPENAI_MODEL") or DEFAULT_OPENAI_MODEL
+    model = settings.model or _env("OPENAI_MODEL") or DEFAULT_OPENAI_MODEL
     return ChatConfig(
         api_key=api_key,
         provider="openai",
         base_url=DEFAULT_OPENAI_BASE_URL,
         model=model,
+        max_tokens=max_tokens,
+        caption_model=settings.caption_model or model,
+        caption_max_tokens=settings.caption_max_tokens
+        or DEFAULT_METADATA_CAPTION_MAX_TOKENS,
     )
 
 
@@ -1384,7 +1492,7 @@ def translate_metadata_field(
     examples = index.retrieve(text, k=top_k)
     messages = build_metadata_messages(text, examples, kind=kind)
     field_config = config
-    if kind in {"title", "caption"} and config.max_tokens > DEFAULT_METADATA_TITLE_MAX_TOKENS:
+    if kind == "title" and config.max_tokens > DEFAULT_METADATA_TITLE_MAX_TOKENS:
         field_config = ChatConfig(
             api_key=config.api_key,
             provider=config.provider,
@@ -1394,21 +1502,31 @@ def translate_metadata_field(
             max_tokens=DEFAULT_METADATA_TITLE_MAX_TOKENS,
             timeout_seconds=config.timeout_seconds,
             anthropic_version=config.anthropic_version,
+            caption_model=config.caption_model,
+            caption_max_tokens=config.caption_max_tokens,
         )
-    elif (
-        kind == "description"
-        and config.max_tokens < DEFAULT_METADATA_DESCRIPTION_MAX_TOKENS
-    ):
-        field_config = ChatConfig(
-            api_key=config.api_key,
-            provider=config.provider,
-            base_url=config.base_url,
-            model=config.model,
-            temperature=config.temperature,
-            max_tokens=DEFAULT_METADATA_DESCRIPTION_MAX_TOKENS,
-            timeout_seconds=config.timeout_seconds,
-            anthropic_version=config.anthropic_version,
+    elif kind == "caption":
+        caption_model = config.caption_model or (
+            CAPTION_ANTHROPIC_MODEL
+            if config.provider == "anthropic"
+            else config.model
         )
+        caption_max_tokens = (
+            config.caption_max_tokens or DEFAULT_METADATA_CAPTION_MAX_TOKENS
+        )
+        if caption_model != config.model or caption_max_tokens != config.max_tokens:
+            field_config = ChatConfig(
+                api_key=config.api_key,
+                provider=config.provider,
+                base_url=config.base_url,
+                model=caption_model,
+                temperature=config.temperature,
+                max_tokens=caption_max_tokens,
+                timeout_seconds=config.timeout_seconds,
+                anthropic_version=config.anthropic_version,
+                caption_model=caption_model,
+                caption_max_tokens=caption_max_tokens,
+            )
 
     translated = strip_translator_notes(
         chat_completion(messages, field_config, session=session)

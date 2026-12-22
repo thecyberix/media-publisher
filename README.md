@@ -71,7 +71,7 @@ Set under **Settings → Secrets and variables → Actions → Secrets**. These 
 | `META_APP_ID` | Meta app ID |
 | `META_APP_SECRET` | Meta app secret |
 | `SMARTCAT_STORAGE_STATE_JSON` | Full contents of `smartcat-state.json` (Playwright session) |
-| `TRANSLATION_API_KEY` | Anthropic or OpenAI key (matches `TRANSLATION_PROVIDER`) |
+| `TRANSLATION_API_KEY` | Anthropic or OpenAI key (matches the provider in `TRANSLATION_JSON`) |
 | `YOUTUBE_CLIENT_SECRETS_JSON` | Full contents of `credentials/youtube-client.json` |
 | `YOUTUBE_TOKEN_JSON` | Full contents of `credentials/youtube-token.json` |
 | `FACEBOOK_BROWSER_STATE_JSON` | Optional. Playwright storage state (`credentials/facebook-browser-state.json`) for public Facebook **event photo** posts while the Meta app is in Development mode. Quotes use Graph API in CI; schedule quotes locally with `scripts/schedule_prepared_quotes_facebook.py`. Schedule the same prepared images as YouTube community posts with `scripts/schedule_prepared_quotes_youtube.py` after `python -m media_publisher --youtube-browser-login`. Schedule events locally with `scripts/schedule_event_facebook.py`. Schedule Ekadashi locally (Facebook only) with `scripts/schedule_ekadashi_facebook.py`; Instagram is published by the `publish-ekadashi` workflow. Create session via `python -m media_publisher --facebook-browser-login`. Videos/reels stay on Graph. |
@@ -96,7 +96,7 @@ Set under **Settings → Secrets and variables → Actions → Variables**. Thes
 | `SMARTLINK_URL` | Metricool Smartlink URL used in captions |
 | `TARGET_LANGUAGE` | Language name for channel-report sheet tab and related copy (e.g. `Bulgarian`) |
 | `ENGLISH_QUOTES_URL` | English source quotes spreadsheet (required for `--prepare-quote-texts`) |
-| `TRANSLATION_PROVIDER` | `anthropic` or `openai` (case-insensitive); `none` skips AI translation |
+| `TRANSLATION_JSON` | Provider and models. Example: `{"provider":"anthropic","default":{"model":"claude-sonnet-5-5","max_tokens":4096},"caption":{"model":"claude-sonnet-5-6","max_tokens":4096}}`. Provider `none` or an unset value skips AI translation. |
 | `WORKFLOW_PROFILES_JSON` | JSON with `translators`, `editors`, and `timing_editors` arrays |
 | `YOUTUBE_CHANNEL_HANDLE` | YouTube channel handle (no `@`) |
 | `YOUTUBE_DAILY_PLAYLIST_JSON` | Daily playlist id plus quote/reel/lau slot video ids (and optional `pending`) |
@@ -106,7 +106,6 @@ Optional (read by workflows when set):
 | Variable | Purpose |
 |----------|---------|
 | `HAPPYSCRIBE_REVIEW_URL` | HappyScribe library for performing a review before moving the files to HAPPYSCRIBE_URL for publishing. |
-| `TRANSLATION_MODEL` | Override the default model (`claude-sonnet-5-5` for Anthropic, `gpt-4o-mini` for OpenAI) |
 | `VIDEO_SCHEDULE_DAYS` | Days from the daily catalog run until the next video (default `1` = tomorrow). Use `3` for every third day. |
 
 ### Add a new language

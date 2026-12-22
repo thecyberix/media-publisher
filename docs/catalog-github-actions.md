@@ -178,7 +178,7 @@ Configure under **Settings → Secrets and variables → Actions → Secrets**.
 |--------|-------------|
 | `AIRTABLE_TOKEN` | [Airtable personal access token](https://airtable.com/create/tokens) with `data.records:read` and `data.records:write` on the target base. Comment scopes are not required.
 | `GOOGLE_SERVICE_ACCOUNT_JSON` | Full service account key JSON (single line is fine). The service account must have access to the catalog sheet, video folders, Docs/Word files in those folders, and the output folder. |
-| `TRANSLATION_API_KEY` | API key for the catalog RAG translator (Anthropic or OpenAI, matching `TRANSLATION_PROVIDER`). Unset: skip AI translation. |
+| `TRANSLATION_API_KEY` | API key for the catalog RAG translator (Anthropic or OpenAI, matching the provider in `TRANSLATION_JSON`). Unset: skip AI translation. |
 
 ### Archive duplicate checks during ingest
 
@@ -193,8 +193,7 @@ These live under **Settings → Secrets and variables → Actions → Variables*
 | Variable | Description |
 |----------|-------------|
 | `AIRTABLE_URL` | Share URL for the live catalog table, e.g. `https://airtable.com/appbIH4wzW6ZRUnF5/tblji1RaFztkeDn04/viw2Xz3EENcDEmarw`. Base (`app…`) and table (`tbl…`) ids are parsed from it; the view segment is ignored. |
-| `TRANSLATION_PROVIDER` | `anthropic`, `openai`, or `none`. Unset: skip all AI translation. |
-| `TRANSLATION_MODEL` | Optional. Defaults to `claude-sonnet-5-5` (Anthropic) or `gpt-4o-mini` (OpenAI). |
+| `TRANSLATION_JSON` | Provider and models. Example: `{"provider":"anthropic","default":{"model":"claude-sonnet-5-5","max_tokens":4096},"caption":{"model":"claude-sonnet-5-6","max_tokens":4096}}`. Provider `none` or an unset value skips AI translation. Unset models use `claude-sonnet-5-5` and caption `claude-sonnet-5-6` for Anthropic, or `gpt-4o-mini` for OpenAI. Caps default to 4096. |
 | `WORKFLOW_PROFILES_JSON` | JSON object with `translators`, `editors`, and `timing_editors` arrays (see below). |
 | `VIDEO_SCHEDULE_DAYS` | Optional. Positive integer: days from the daily run until the next catalog video. Unset or `1` schedules tomorrow (previous default). `3` publishes a video every third day: the run fills `today + 3` unless another catalog video is already dated in that gap. |
 | `DRIVE_URL` | Parent Google Drive folder URL. Combined media, events, overrides, quotes, and thumbnail review use named subfolders (`Combined Media Files`, `Events`, `Overrides`, `Quotes`, `Thumbnails for approval`). SAVE SOIL end cards are `SaveSoilReel.jpeg` / `SaveSoilVideo.jpeg`, Inner Engineering end cards are `InnerEngineeringReel.jpg` / `InnerEngineeringVideo.jpeg`, Sadhguru App end cards are `SadhguruAppReel.jpg` / `SadhguruAppVideo.jpg`, and MahaShivRatri end cards are `MahaShivaRatriReel.jpeg` / `MahaShivaRatriVideo.jpg`, in `Overrides/Images`. Example: `https://drive.google.com/drive/folders/1hJZgKn2MwztFzzd7J3rGuh4xCg3su6cg`. |
@@ -265,7 +264,7 @@ items across capacity fills and sends a single digest email for the run. Leftove
 **manual Canva** placeholders from older ingest runs stay in that folder until
 downloaded by hand.
 
-Each daily orchestrator run first uploads any leftover files in the Drive review folder's **Approved** subfolder into Airtable **Original Video Thumbnail** when that field is still empty (manual approvals). Drive copies are kept for visibility. When **Video caption translated** is empty, the same upload also fills it from the text on the approved image using the ingest caption path — skipped when `TRANSLATION_PROVIDER` is `none`, and skipped for manual-Canva placeholders. Approved files must keep the `.review.jpg` filename created by the review queue (for example `Sample Video.review.jpg`).
+Each daily orchestrator run first uploads any leftover files in the Drive review folder's **Approved** subfolder into Airtable **Original Video Thumbnail** when that field is still empty (manual approvals). Drive copies are kept for visibility. When **Video caption translated** is empty, the same upload also fills it from the text on the approved image using the ingest caption path — skipped when `TRANSLATION_JSON` provider is `none`, and skipped for manual-Canva placeholders. Approved files must keep the `.review.jpg` filename created by the review queue (for example `Sample Video.review.jpg`).
 
 After that, the same run vision-classifies remaining original-background files in the review folder root:
 
@@ -275,7 +274,7 @@ After that, the same run vision-classifies remaining original-background files i
 
 Ingest still uploads review-queue files to Drive and sends the review email for visibility. After every ingest (title, count, translator, or editor fill), the same auto-sort runs immediately so titled original backgrounds are approved into Airtable without waiting for a later daily pass. The daily orchestrator still auto-sorts once more at the end of the run for leftover files.
 
-Auto-sort is skipped when `TRANSLATION_PROVIDER` is `none` or no translation API key is configured.
+Auto-sort is skipped when `TRANSLATION_JSON` provider is `none` or no translation API key is configured.
 
 Uses the same `GOOGLE_SERVICE_ACCOUNT_JSON` secret as the rest of catalog-parser. The review folder is the `Thumbnails for approval` child of `DRIVE_URL`. Optional: `THUMBNAIL_REVIEW_APPROVED_SUBFOLDER`. Review emails need `GMAIL_SMTP_USER`, `GMAIL_SMTP_APP_PASSWORD`, and `NOTIFY_EMAIL` on the orchestrator / ingest job.
 

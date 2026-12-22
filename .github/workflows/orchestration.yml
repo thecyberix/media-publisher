@@ -58,8 +58,7 @@ jobs:
       DRIVE_URL: ${{ vars.DRIVE_URL }}
       ENGLISH_QUOTES_URL: ${{ vars.ENGLISH_QUOTES_URL }}
       TRANSLATION_API_KEY: ${{ secrets.TRANSLATION_API_KEY }}
-      TRANSLATION_PROVIDER: ${{ vars.TRANSLATION_PROVIDER }}
-      TRANSLATION_MODEL: ${{ vars.TRANSLATION_MODEL || '' }}
+      TRANSLATION_JSON: ${{ vars.TRANSLATION_JSON || '' }}
       TARGET_LANGUAGE: ${{ vars.TARGET_LANGUAGE }}
       NOTIFY_EMAIL: ${{ vars.NOTIFY_EMAIL }}
       PUBLISH_JSON: ${{ vars.PUBLISH_JSON }}
@@ -247,8 +246,7 @@ jobs:
           SMARTCAT_STORAGE_STATE: smartcat-state.json
           CANVA_STORAGE_STATE: canva-state.json
           TRANSLATION_API_KEY: ${{ secrets.TRANSLATION_API_KEY }}
-          TRANSLATION_PROVIDER: ${{ vars.TRANSLATION_PROVIDER }}
-          TRANSLATION_MODEL: ${{ vars.TRANSLATION_MODEL || '' }}
+          TRANSLATION_JSON: ${{ vars.TRANSLATION_JSON || '' }}
           CANVA_CLIENT_ID: ${{ secrets.CANVA_CLIENT_ID }}
           CANVA_CLIENT_SECRET: ${{ secrets.CANVA_CLIENT_SECRET }}
           CANVA_URL: ${{ vars.CANVA_URL }}
@@ -289,8 +287,7 @@ jobs:
           SMARTCAT_STORAGE_STATE: smartcat-state.json
           CANVA_STORAGE_STATE: canva-state.json
           TRANSLATION_API_KEY: ${{ secrets.TRANSLATION_API_KEY }}
-          TRANSLATION_PROVIDER: ${{ vars.TRANSLATION_PROVIDER }}
-          TRANSLATION_MODEL: ${{ vars.TRANSLATION_MODEL || '' }}
+          TRANSLATION_JSON: ${{ vars.TRANSLATION_JSON || '' }}
           CANVA_CLIENT_ID: ${{ secrets.CANVA_CLIENT_ID }}
           CANVA_CLIENT_SECRET: ${{ secrets.CANVA_CLIENT_SECRET }}
           CANVA_URL: ${{ vars.CANVA_URL }}

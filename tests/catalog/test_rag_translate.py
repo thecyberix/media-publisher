@@ -693,11 +693,11 @@ class RagTranslateTests(unittest.TestCase):
         self.assertEqual(kwargs["json"]["messages"][0]["role"], "user")
         self.assertTrue(str(fake_session.post.call_args.args[0]).endswith("/v1/messages"))
 
-    def test_sonnet_5_5_omits_temperature(self) -> None:
+    def test_sonnet_5_6_omits_temperature(self) -> None:
         config = ChatConfig(
             api_key="ant-key",
             provider="anthropic",
-            model="claude-sonnet-5-5",
+            model="claude-sonnet-5-6",
         )
         fake_response = MagicMock()
         fake_response.status_code = 200
@@ -713,14 +713,14 @@ class RagTranslateTests(unittest.TestCase):
             session=fake_session,
         )
         body = fake_session.post.call_args.kwargs["json"]
-        self.assertEqual(body["model"], "claude-sonnet-5-5")
+        self.assertEqual(body["model"], "claude-sonnet-5-6")
         self.assertNotIn("temperature", body)
         self.assertNotIn("top_p", body)
         self.assertNotIn("top_k", body)
 
     def test_chat_config_none_provider_raises(self) -> None:
         env = {
-            "TRANSLATION_PROVIDER": "none",
+            "TRANSLATION_JSON": '{"provider": "none"}',
             "TRANSLATION_API_KEY": "shared-key",
             "ANTHROPIC_API_KEY": "ant-key",
         }
@@ -730,9 +730,11 @@ class RagTranslateTests(unittest.TestCase):
 
     def test_chat_config_uses_shared_translation_env(self) -> None:
         env = {
-            "TRANSLATION_PROVIDER": "anthropic",
             "TRANSLATION_API_KEY": "shared-key",
-            "TRANSLATION_MODEL": "claude-sonnet-4-6",
+            "TRANSLATION_JSON": (
+                '{"provider": "anthropic", '
+                '"default": {"model": "claude-sonnet-4-6", "max_tokens": 1234}}'
+            ),
             "ANTHROPIC_API_KEY": "",
             "OPENAI_API_KEY": "",
         }
@@ -741,13 +743,15 @@ class RagTranslateTests(unittest.TestCase):
         self.assertEqual(config.provider, "anthropic")
         self.assertEqual(config.api_key, "shared-key")
         self.assertEqual(config.model, "claude-sonnet-4-6")
+        self.assertEqual(config.max_tokens, 1234)
+        self.assertEqual(config.caption_model, "claude-sonnet-5-6")
+        self.assertEqual(config.caption_max_tokens, 4096)
         self.assertEqual(config.base_url, "https://api.anthropic.com")
 
     def test_chat_config_openai_uses_official_host(self) -> None:
         env = {
-            "TRANSLATION_PROVIDER": "openai",
+            "TRANSLATION_JSON": '{"provider": "openai"}',
             "TRANSLATION_API_KEY": "sk-test",
-            "TRANSLATION_MODEL": "",
             "ANTHROPIC_API_KEY": "",
             "OPENAI_API_KEY": "",
             "OPENAI_MODEL": "",
@@ -760,10 +764,9 @@ class RagTranslateTests(unittest.TestCase):
 
     def test_chat_config_ignores_translation_base_url(self) -> None:
         env = {
-            "TRANSLATION_PROVIDER": "anthropic",
+            "TRANSLATION_JSON": '{"provider": "anthropic"}',
             "TRANSLATION_API_KEY": "shared-key",
             "TRANSLATION_BASE_URL": "https://proxy.example/v1",
-            "TRANSLATION_MODEL": "",
             "ANTHROPIC_MODEL": "",
             "ANTHROPIC_API_KEY": "",
             "OPENAI_API_KEY": "",
@@ -772,16 +775,46 @@ class RagTranslateTests(unittest.TestCase):
             config = chat_config_from_env()
         self.assertEqual(config.base_url, "https://api.anthropic.com")
         self.assertEqual(config.model, "claude-sonnet-5-5")
+        self.assertEqual(config.max_tokens, 4096)
+        self.assertEqual(config.caption_model, "claude-sonnet-5-6")
+        self.assertEqual(config.caption_max_tokens, 4096)
 
-    def test_chat_config_prefers_anthropic_when_key_set(self) -> None:
+    def test_chat_config_reads_caption_model_and_caps_from_json(self) -> None:
         env = {
+            "TRANSLATION_API_KEY": "shared-key",
+            "TRANSLATION_JSON": (
+                '{"provider": "anthropic", '
+                '"default": {"model": "claude-sonnet-5-5", "max_tokens": 2048}, '
+                '"caption": {"model": "claude-sonnet-5-6", "max_tokens": 1024}}'
+            ),
+            "ANTHROPIC_API_KEY": "",
+            "OPENAI_API_KEY": "",
+        }
+        with patch.dict(os.environ, env, clear=False):
+            config = chat_config_from_env()
+        self.assertEqual(config.model, "claude-sonnet-5-5")
+        self.assertEqual(config.max_tokens, 2048)
+        self.assertEqual(config.caption_model, "claude-sonnet-5-6")
+        self.assertEqual(config.caption_max_tokens, 1024)
+
+    def test_chat_config_rejects_invalid_translation_json(self) -> None:
+        env = {
+            "TRANSLATION_API_KEY": "shared-key",
+            "TRANSLATION_JSON": "claude-sonnet-5-5",
+        }
+        with patch.dict(os.environ, env, clear=False):
+            with self.assertRaisesRegex(RuntimeError, "TRANSLATION_JSON must be JSON"):
+                chat_config_from_env()
+
+    def test_chat_config_uses_anthropic_key_when_json_selects_anthropic(self) -> None:
+        env = {
+            "TRANSLATION_JSON": '{"provider": "anthropic"}',
             "ANTHROPIC_API_KEY": "ant-test",
             "OPENAI_API_KEY": "openai-test",
             "ANTHROPIC_MODEL": "claude-sonnet-4-6",
             "TRANSLATION_API_KEY": "",
         }
         with patch.dict(os.environ, env, clear=False):
-            os.environ.pop("TRANSLATION_PROVIDER", None)
             config = chat_config_from_env()
         self.assertEqual(config.provider, "anthropic")
         self.assertEqual(config.api_key, "ant-test")
@@ -921,6 +954,68 @@ class RagTranslateTests(unittest.TestCase):
             session=fake_session,
         )
         self.assertEqual(out, "Върховният\nОргазъм")
+
+    def test_caption_translation_uses_sonnet_5_6_without_the_title_token_cap(self) -> None:
+        from catalog_parser.translation.index import CorpusHit
+
+        class FakeIndex:
+            def retrieve(self, query_en: str, k: int = 8) -> list[CorpusHit]:
+                return []
+
+        config = ChatConfig(
+            api_key="ant-key",
+            provider="anthropic",
+            model="claude-sonnet-5-5",
+            max_tokens=4096,
+        )
+        fake_response = MagicMock()
+        fake_response.status_code = 200
+        fake_response.json.return_value = {
+            "content": [{"type": "text", "text": "Върховният\nОргазъм"}]
+        }
+        fake_session = MagicMock()
+        fake_session.post.return_value = fake_response
+
+        translate_metadata_field(
+            "The\nUltimate\nOrgasm",
+            kind="caption",
+            index=FakeIndex(),
+            config=config,
+            session=fake_session,
+        )
+        caption_body = fake_session.post.call_args.kwargs["json"]
+        self.assertEqual(caption_body["model"], "claude-sonnet-5-6")
+        self.assertEqual(caption_body["max_tokens"], 4096)
+
+        translate_metadata_field(
+            "The Ultimate Orgasm",
+            kind="title",
+            index=FakeIndex(),
+            config=config,
+            session=fake_session,
+        )
+        title_body = fake_session.post.call_args.kwargs["json"]
+        self.assertEqual(title_body["model"], "claude-sonnet-5-5")
+        self.assertEqual(title_body["max_tokens"], 256)
+
+        configured = ChatConfig(
+            api_key="ant-key",
+            provider="anthropic",
+            model="claude-sonnet-4-6",
+            max_tokens=800,
+            caption_model="claude-sonnet-5-5",
+            caption_max_tokens=640,
+        )
+        translate_metadata_field(
+            "The\nUltimate\nOrgasm",
+            kind="caption",
+            index=FakeIndex(),
+            config=configured,
+            session=fake_session,
+        )
+        configured_body = fake_session.post.call_args.kwargs["json"]
+        self.assertEqual(configured_body["model"], "claude-sonnet-5-5")
+        self.assertEqual(configured_body["max_tokens"], 640)
 
 
 if __name__ == "__main__":

@@ -1001,7 +1001,7 @@ def translate_quote_text(
     if translation_provider_disabled() or not ai_prefill_enabled():
         raise QuotesTextSyncError(
             "AI translation is disabled "
-            "(set TRANSLATION_PROVIDER=anthropic|openai and TRANSLATION_API_KEY)"
+            "(set TRANSLATION_JSON provider to anthropic or openai and TRANSLATION_API_KEY)"
         )
 
     index = retrieval_index

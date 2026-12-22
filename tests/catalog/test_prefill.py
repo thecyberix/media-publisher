@@ -23,11 +23,11 @@ from catalog_parser.translation.srt import Cue
 
 class GateTests(unittest.TestCase):
     def test_ai_prefill_disabled_when_provider_is_none(self) -> None:
-        with patch.dict(os.environ, {"TRANSLATION_PROVIDER": "none"}, clear=False):
+        with patch.dict(os.environ, {"TRANSLATION_JSON": '{"provider": "none"}'}, clear=False):
             self.assertFalse(ai_prefill_enabled())
 
     def test_ai_prefill_disabled_when_provider_unset(self) -> None:
-        env = {key: value for key, value in os.environ.items() if key != "TRANSLATION_PROVIDER"}
+        env = {key: value for key, value in os.environ.items() if key != "TRANSLATION_JSON"}
         env.pop("TRANSLATION_API_KEY", None)
         with patch.dict(os.environ, env, clear=True):
             os.environ["TARGET_LANGUAGE"] = "Bulgarian"
@@ -36,7 +36,10 @@ class GateTests(unittest.TestCase):
     def test_ai_prefill_enabled_when_provider_and_key_set(self) -> None:
         with patch.dict(
             os.environ,
-            {"TRANSLATION_PROVIDER": "anthropic", "TRANSLATION_API_KEY": "test-key"},
+            {
+                "TRANSLATION_JSON": '{"provider": "anthropic"}',
+                "TRANSLATION_API_KEY": "test-key",
+            },
             clear=False,
         ):
             self.assertTrue(ai_prefill_enabled())
@@ -47,7 +50,7 @@ class GateTests(unittest.TestCase):
             for key, value in os.environ.items()
             if key not in {"TRANSLATION_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"}
         }
-        env["TRANSLATION_PROVIDER"] = "anthropic"
+        env["TRANSLATION_JSON"] = '{"provider": "anthropic"}'
         with patch.dict(os.environ, env, clear=True):
             os.environ["TARGET_LANGUAGE"] = "Bulgarian"
             self.assertFalse(ai_prefill_enabled())
