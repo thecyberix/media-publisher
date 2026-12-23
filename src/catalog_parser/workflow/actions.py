@@ -331,6 +331,7 @@ def _combine_media_files(
             work_dir=work_dir,
             project_root=root,
             drive=GoogleDriveClient(drive),
+            record_type=video_type,
         )
     except (SrtRetimeError, SmartcatError, GoogleDriveError, ValueError) as exc:
         messages.append(f"Aligned subtitles failed: {exc}")

@@ -25,6 +25,7 @@ from catalog_parser.smartcat_export import (
     build_cookie_client_from_env,
     export_document_srt_via_web_api,
 )
+from catalog_parser.translation.rag_translate import apply_translation_casing
 from catalog_parser.translation.srt import (
     Cue,
     apply_retimed_timings_to_target,
@@ -129,6 +130,22 @@ def retime_english_cues_to_audio(
     return retimed_cues(retime_cues(baseline, words))
 
 
+def apply_record_casing_to_cues(
+    cues: list[Cue],
+    record_type: str | None,
+) -> list[Cue]:
+    """Uppercase Reel/Short cue text; leave other types unchanged."""
+    return [
+        Cue(
+            index=cue.index,
+            start=cue.start,
+            end=cue.end,
+            text=apply_translation_casing(cue.text, record_type),
+        )
+        for cue in cues
+    ]
+
+
 def upload_aligned_bulgarian_srt(
     *,
     airtable: AirtableClient,
@@ -139,13 +156,17 @@ def upload_aligned_bulgarian_srt(
     srt_path: Path,
     drive: GoogleDriveClient,
     original_cues: list[Cue],
+    record_type: str | None = None,
 ) -> str:
     bg_cues = parse_srt(bulgarian_srt)
     if not bg_cues:
         raise SrtRetimeError("Bulgarian SRT parsed to zero cues")
     if not original_cues:
         raise SrtRetimeError("English SRT parsed to zero cues")
-    aligned = apply_retimed_timings_to_target(original_cues, retimed_cues, bg_cues)
+    aligned = apply_record_casing_to_cues(
+        apply_retimed_timings_to_target(original_cues, retimed_cues, bg_cues),
+        record_type,
+    )
     srt_path.write_text(write_srt(aligned), encoding="utf-8", newline="\n")
 
     filename = f"{slug_title(title)}.bg.srt"
@@ -176,6 +197,7 @@ def generate_aligned_subtitles(
     work_dir: Path,
     project_root: Path,
     drive: GoogleDriveClient,
+    record_type: str | None = None,
 ) -> str:
     """Export EN/BG SRT, align EN to local dialogue audio, upload BG with those times."""
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -204,4 +226,5 @@ def generate_aligned_subtitles(
         srt_path=work_dir / "bulgarian.aligned.srt",
         drive=drive,
         original_cues=original_cues,
+        record_type=record_type,
     )
