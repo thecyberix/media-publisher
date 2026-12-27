@@ -8,7 +8,7 @@ from pathlib import Path
 from googleapiclient.discovery import Resource
 from PIL import Image
 
-from catalog_parser.drive_combine import DriveMediaFile, download_drive_file
+from catalog_parser.drive_combine import DriveMediaFile, download_drive_file, resolve_ffmpeg_path
 from catalog_parser.drive_media import (
     FOLDER_MIME_TYPE,
     list_folder_children,
@@ -17,6 +17,7 @@ from catalog_parser.drive_media import (
 from catalog_parser.save_soil import (
     EndCardOverlay,
     VideoOrientation,
+    _extract_frame,
     detect_ending_card,
     orientation_for_video_type,
     overlay_save_soil_end_card,
@@ -30,6 +31,8 @@ from media_publisher.video_duration import probe_local_video_size
 INNER_ENGINEERING_REEL_STEM = "innerengineeringreel"
 INNER_ENGINEERING_VIDEO_STEM = "innerengineeringvideo"
 _STEM_RE = re.compile(r"[^a-z0-9]+")
+_ANIMATION_LOOKBACK_SECONDS = 4.0
+_ANIMATION_STEP_SECONDS = 0.05
 
 
 def _normalize_stem(name: str) -> str:
@@ -240,6 +243,60 @@ def frame_looks_like_inner_engineering_lead_in(image_path: Path) -> bool:
     return _is_navy_field(*upper) and _is_navy(*center)
 
 
+def extend_to_inner_engineering_animation_start(
+    video_path: Path,
+    settled_start: float,
+    *,
+    ffmpeg_path: str | None = None,
+    work_dir: Path | None = None,
+) -> float:
+    """Move a finished-card timestamp back to the first animation frame.
+
+    Detection can lock onto the fully displayed card. The overlay has to start
+    earlier, otherwise the English intro stays visible in front of the still.
+    """
+    ffmpeg = resolve_ffmpeg_path(ffmpeg_path)
+    frame_dir = work_dir if work_dir is not None else video_path.parent
+    frame_dir.mkdir(parents=True, exist_ok=True)
+    def is_animation(timestamp: float) -> bool:
+        frame = _extract_frame(
+            video_path,
+            timestamp,
+            frame_dir / "ie-animation.jpg",
+            ffmpeg=ffmpeg,
+        )
+        return bool(
+            frame
+            and (
+                frame_looks_like_inner_engineering(frame)
+                or frame_looks_like_inner_engineering_lead_in(frame)
+            )
+        )
+
+    start = settled_start
+    content_before = None
+    steps = int(_ANIMATION_LOOKBACK_SECONDS / _ANIMATION_STEP_SECONDS)
+    for index in range(1, steps + 1):
+        probe = settled_start - index * _ANIMATION_STEP_SECONDS
+        if probe < 0:
+            break
+        if is_animation(probe):
+            start = probe
+            continue
+        content_before = probe
+        break
+    if content_before is not None:
+        low, high = content_before, start
+        for _ in range(6):
+            mid = (low + high) / 2
+            if is_animation(mid):
+                high = mid
+            else:
+                low = mid
+        start = high
+    return round(start, 2)
+
+
 def replace_inner_engineering_end_card_if_present(
     drive_service: Resource,
     video_path: Path,
@@ -266,16 +323,21 @@ def replace_inner_engineering_end_card_if_present(
         if reference_path is not None and reference_path.is_file()
         else video_path
     )
-    start = detect_ending_card(
+    settled = detect_ending_card(
         detect_on,
         frame_looks_like_inner_engineering,
         ffmpeg_path=ffmpeg_path,
         work_dir=work_dir,
         temp_prefix="innereng-",
-        looks_like_lead_in=frame_looks_like_inner_engineering_lead_in,
     )
-    if start is None:
+    if settled is None:
         return EndCardOverlay(video_path, False)
+    start = extend_to_inner_engineering_animation_start(
+        detect_on,
+        settled,
+        ffmpeg_path=ffmpeg_path,
+        work_dir=work_dir,
+    )
 
     orientation = orientation_for_video_type(video_type) or _orientation_from_video_file(
         video_path

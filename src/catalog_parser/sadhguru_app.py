@@ -18,6 +18,7 @@ from catalog_parser.save_soil import (
     EndCardOverlay,
     VideoOrientation,
     detect_ending_card,
+    extend_to_end_card_lead_in,
     orientation_for_video_type,
     overlay_save_soil_end_card,
 )
@@ -262,6 +263,71 @@ def frame_looks_like_sadhguru_app(image_path: Path) -> bool:
     return True
 
 
+def _mean_rgb(pixels, left: int, top: int, right: int, bottom: int) -> tuple[float, float, float]:
+    samples = list(_samples(pixels, left, top, right, bottom))
+    if not samples:
+        return 0.0, 0.0, 0.0
+    red = sum(pixel[0] for pixel in samples) / len(samples)
+    green = sum(pixel[1] for pixel in samples) / len(samples)
+    blue = sum(pixel[2] for pixel in samples) / len(samples)
+    return red, green, blue
+
+
+def _is_mustard_mean(mean: tuple[float, float, float], *, min_red: float) -> bool:
+    red, green, blue = mean
+    return red > min_red and red > blue + 16 and green > blue + 6
+
+
+def _is_cream_mean(mean: tuple[float, float, float]) -> bool:
+    red, green, blue = mean
+    return (
+        abs(red - green) < 20
+        and green > blue - 4
+        and red < green + 25
+        and blue > 12
+    )
+
+
+def frame_looks_like_sadhguru_app_lead_in(image_path: Path) -> bool:
+    """True for the Sadhguru App fade before the card is fully bright.
+
+    The finished-card fingerprint waits for a bright mustard field, cream
+    band, and black badges. The fade already shows that layout in dimmer
+    colors. A talking head can be warm at the top, but its middle is not
+    the cream card field.
+    """
+    try:
+        with Image.open(image_path) as image:
+            rgb = image.convert("RGB")
+            width, height = rgb.size
+            if width < 8 or height < 8:
+                return False
+            pixels = rgb.load()
+    except OSError:
+        return False
+
+    if height > width:
+        top = _mean_rgb(pixels, 0, 0, width, max(1, int(height * 0.22)))
+        mid = _mean_rgb(
+            pixels,
+            int(width * 0.12),
+            int(height * 0.48),
+            max(int(width * 0.12) + 1, int(width * 0.88)),
+            max(int(height * 0.48) + 1, int(height * 0.78)),
+        )
+        return _is_mustard_mean(top, min_red=20) and _is_cream_mean(mid)
+
+    top = _mean_rgb(pixels, 0, 0, width, max(1, int(height * 0.40)))
+    mid = _mean_rgb(
+        pixels,
+        int(width * 0.15),
+        int(height * 0.50),
+        max(int(width * 0.15) + 1, int(width * 0.85)),
+        max(int(height * 0.50) + 1, int(height * 0.72)),
+    )
+    return _is_mustard_mean(top, min_red=35) and _is_cream_mean(mid)
+
+
 def sadhguru_app_end_card_if_present(
     drive_service: Resource,
     video_path: Path,
@@ -288,15 +354,25 @@ def sadhguru_app_end_card_if_present(
         if reference_path is not None and reference_path.is_file()
         else video_path
     )
-    start = detect_ending_card(
+    settled = detect_ending_card(
         detect_on,
         frame_looks_like_sadhguru_app,
         ffmpeg_path=ffmpeg_path,
         work_dir=work_dir,
         temp_prefix="sadhguru-app-",
     )
-    if start is None:
+    if settled is None:
         return EndCardOverlay(video_path, False)
+    start = extend_to_end_card_lead_in(
+        detect_on,
+        settled,
+        frame_looks_like_sadhguru_app,
+        frame_looks_like_sadhguru_app_lead_in,
+        lookback_seconds=2.0,
+        ffmpeg_path=ffmpeg_path,
+        work_dir=work_dir,
+        frame_name="sadhguru-app-lead-in.jpg",
+    )
 
     orientation = orientation_for_video_type(video_type) or _orientation_from_video_file(
         video_path

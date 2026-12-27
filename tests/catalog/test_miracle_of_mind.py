@@ -11,12 +11,17 @@ from catalog_parser.inner_engineering import frame_looks_like_inner_engineering
 from catalog_parser.drive_combine import DriveMediaFile
 from catalog_parser.miracle_of_mind import (
     frame_looks_like_miracle_of_mind,
+    frame_looks_like_miracle_of_mind_lead_in,
     miracle_of_mind_end_card_if_present,
     miracle_of_mind_image_kind,
     overlay_end_card_video_command,
     pick_miracle_of_mind_image,
 )
-from catalog_parser.save_soil import EndCardOverlay, frame_looks_like_save_soil
+from catalog_parser.save_soil import (
+    EndCardOverlay,
+    extend_to_end_card_lead_in,
+    frame_looks_like_save_soil,
+)
 
 
 def _write_app_icon(path: Path, *, size: tuple[int, int], box: tuple[int, int, int, int]) -> None:
@@ -62,6 +67,10 @@ def _write_talking_head(path: Path) -> None:
         for x in range(30, 160):
             pixels[x, y] = (168, 140, 142)
     image.save(path)
+
+
+def _write_intro(path: Path) -> None:
+    Image.new("RGB", (180, 320), (8, 10, 16)).save(path)
 
 
 def _write_save_soil(path: Path) -> None:
@@ -130,6 +139,65 @@ class MiracleOfMindFingerprintTests(unittest.TestCase):
             _write_letterboxed_red_scene(scene)
             self.assertFalse(frame_looks_like_miracle_of_mind(scene))
 
+    def test_lead_in_accepts_the_dark_intro(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            intro = root / "intro.jpg"
+            talking = root / "talk.jpg"
+            corner = root / "corner.jpg"
+            _write_intro(intro)
+            _write_talking_head(talking)
+            _write_starfield_card(corner, icon=(148, 8, 172, 32))
+            self.assertTrue(frame_looks_like_miracle_of_mind_lead_in(intro))
+            self.assertFalse(frame_looks_like_miracle_of_mind(intro))
+            self.assertFalse(frame_looks_like_miracle_of_mind_lead_in(talking))
+            self.assertTrue(frame_looks_like_miracle_of_mind_lead_in(corner))
+
+    def test_lead_in_on_local_intro_frames(self) -> None:
+        intro = Path("_tmp_endcard_fade/mom-ref_1.70.jpg")
+        talking = Path("_tmp_endcard_fade/mom-ref_1.60.jpg")
+        stars = Path("_tmp_mom_anim/apply/orig-scan/o_76p50.jpg")
+        if not all(path.is_file() for path in (intro, talking, stars)):
+            self.skipTest("local Miracle of Mind intro frames are not present")
+        self.assertTrue(frame_looks_like_miracle_of_mind_lead_in(intro))
+        self.assertFalse(frame_looks_like_miracle_of_mind(intro))
+        self.assertFalse(frame_looks_like_miracle_of_mind_lead_in(talking))
+        self.assertTrue(frame_looks_like_miracle_of_mind_lead_in(stars))
+        self.assertFalse(frame_looks_like_miracle_of_mind(stars))
+
+    def test_lead_in_search_starts_before_the_finished_card(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            video = Path(tmpdir) / "clip.mp4"
+            video.write_bytes(b"video")
+
+            def fake_extract(video_path, timestamp, destination, *, ffmpeg):
+                del video_path, ffmpeg
+                if timestamp >= 8.0:
+                    _write_app_icon(destination, size=(180, 320), box=(58, 70, 122, 150))
+                elif timestamp >= 4.0:
+                    _write_intro(destination)
+                else:
+                    _write_talking_head(destination)
+                return destination
+
+            with patch(
+                "catalog_parser.save_soil._extract_frame",
+                side_effect=fake_extract,
+            ), patch(
+                "catalog_parser.save_soil.resolve_ffmpeg_path",
+                return_value="ffmpeg",
+            ):
+                start = extend_to_end_card_lead_in(
+                    video,
+                    8.0,
+                    frame_looks_like_miracle_of_mind,
+                    frame_looks_like_miracle_of_mind_lead_in,
+                    lookback_seconds=6.0,
+                    work_dir=Path(tmpdir),
+                )
+        self.assertGreaterEqual(start, 3.95)
+        self.assertLess(start, 4.05)
+
     def test_detection_uses_the_reference_and_overlays_the_still(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
@@ -158,6 +226,10 @@ class MiracleOfMindFingerprintTests(unittest.TestCase):
                     "catalog_parser.miracle_of_mind.detect_ending_card",
                     return_value=40.5,
                 ) as detect_mock,
+                patch(
+                    "catalog_parser.miracle_of_mind.extend_to_end_card_lead_in",
+                    return_value=40.5,
+                ),
                 patch(
                     "catalog_parser.miracle_of_mind.find_miracle_of_mind_image",
                     return_value=image,
@@ -193,6 +265,10 @@ class MiracleOfMindFingerprintTests(unittest.TestCase):
             with (
                 patch(
                     "catalog_parser.miracle_of_mind.detect_ending_card",
+                    return_value=12.0,
+                ),
+                patch(
+                    "catalog_parser.miracle_of_mind.extend_to_end_card_lead_in",
                     return_value=12.0,
                 ),
                 patch(
@@ -264,6 +340,10 @@ class MiracleOfMindFingerprintTests(unittest.TestCase):
                     return_value=40.5,
                 ),
                 patch(
+                    "catalog_parser.miracle_of_mind.extend_to_end_card_lead_in",
+                    return_value=36.2,
+                ) as extend_mock,
+                patch(
                     "catalog_parser.miracle_of_mind.find_miracle_of_mind_image",
                     return_value=clip,
                 ),
@@ -290,7 +370,8 @@ class MiracleOfMindFingerprintTests(unittest.TestCase):
             self.assertEqual(video.read_bytes(), b"replaced-video")
             overlay_mock.assert_called_once()
             still_mock.assert_not_called()
-            self.assertEqual(overlay_mock.call_args.args[2], 40.5)
+            extend_mock.assert_called_once()
+            self.assertEqual(overlay_mock.call_args.args[2], 36.2)
 
     def test_video_overlay_command_holds_the_last_frame(self) -> None:
         command = overlay_end_card_video_command(

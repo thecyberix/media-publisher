@@ -52,6 +52,7 @@ class EndCardOverlay:
 _DETECT_WINDOW_SECONDS = 20.0
 _MIN_END_CARD_SECONDS = 1.0
 _LEAD_IN_SECONDS = 3.0
+_LEAD_IN_STEP_SECONDS = 0.05
 _FRAME_SCALE = 180
 
 
@@ -219,6 +220,127 @@ def _frame_pixels_look_like_save_soil(pixels: object, width: int, height: int) -
         and mean_b >= mean_r + 20
         and mean_b >= mean_g + 15
     )
+
+
+def frame_looks_like_save_soil_lead_in(image_path: Path) -> bool:
+    """True for the dark-blue SAVE SOIL fade before the logo is fully lit.
+
+    The finished-card fingerprint waits until the blue field and green logo
+    are bright. The fade already shows that field, so the overlay has to
+    start on these dimmer frames. A talking head is not a blue plate.
+    """
+    try:
+        with Image.open(image_path) as image:
+            rgb = image.convert("RGB")
+            width, height = rgb.size
+            if width < 8 or height < 8:
+                return False
+            pixels = rgb.load()
+            return _frame_pixels_look_like_save_soil_lead_in(pixels, width, height)
+    except OSError:
+        return False
+
+
+def _frame_pixels_look_like_save_soil_lead_in(
+    pixels: object, width: int, height: int
+) -> bool:
+    def patch_mean(left: int, top: int, right: int, bottom: int) -> tuple[float, float, float]:
+        red = green = blue = count = 0
+        step_x = max(1, (right - left) // 16)
+        step_y = max(1, (bottom - top) // 16)
+        for y in range(top, bottom, step_y):
+            for x in range(left, right, step_x):
+                pixel = pixels[x, y]
+                red += pixel[0]
+                green += pixel[1]
+                blue += pixel[2]
+                count += 1
+        if count == 0:
+            return 0.0, 0.0, 0.0
+        return red / count, green / count, blue / count
+
+    inset = max(1, min(width, height) // 40)
+    corners = [
+        patch_mean(0, 0, inset * 4, inset * 4),
+        patch_mean(width - inset * 4, 0, width, inset * 4),
+        patch_mean(0, height - inset * 4, inset * 4, height),
+        patch_mean(width - inset * 4, height - inset * 4, width, height),
+    ]
+    corner_r = sum(item[0] for item in corners) / 4
+    corner_g = sum(item[1] for item in corners) / 4
+    corner_b = sum(item[2] for item in corners) / 4
+    mean_r, mean_g, mean_b = patch_mean(0, 0, width, height)
+    lower_r, lower_g, lower_b = patch_mean(
+        width // 5,
+        3 * height // 5,
+        4 * width // 5,
+        9 * height // 10,
+    )
+    brightness = (mean_r + mean_g + mean_b) / 3
+    warm_lower = lower_r > 90 and lower_r >= lower_b + 15 and lower_r >= lower_g
+    return (
+        corner_b >= corner_r + 18
+        and corner_b >= corner_g + 12
+        and mean_b >= mean_r + 12
+        and mean_b >= mean_g + 8
+        and brightness < 85
+        and not warm_lower
+    )
+
+
+def extend_to_end_card_lead_in(
+    video_path: Path,
+    settled_start: float,
+    looks_like,
+    looks_like_lead_in,
+    *,
+    lookback_seconds: float,
+    ffmpeg_path: str | None = None,
+    work_dir: Path | None = None,
+    frame_name: str = "end-card-lead-in.jpg",
+) -> float:
+    """Move a finished-card timestamp back through the fade or intro.
+
+    Detection can lock onto the fully displayed card. The overlay has to
+    start earlier, otherwise the English lead-in stays visible.
+    """
+    ffmpeg = resolve_ffmpeg_path(ffmpeg_path)
+    frame_dir = work_dir if work_dir is not None else video_path.parent
+    frame_dir.mkdir(parents=True, exist_ok=True)
+
+    def is_card(timestamp: float) -> bool:
+        frame = _extract_frame(
+            video_path,
+            timestamp,
+            frame_dir / frame_name,
+            ffmpeg=ffmpeg,
+        )
+        return bool(
+            frame and (looks_like(frame) or looks_like_lead_in(frame))
+        )
+
+    start = settled_start
+    content_before = None
+    steps = int(lookback_seconds / _LEAD_IN_STEP_SECONDS)
+    for index in range(1, steps + 1):
+        probe = settled_start - index * _LEAD_IN_STEP_SECONDS
+        if probe < 0:
+            break
+        if is_card(probe):
+            start = probe
+            continue
+        content_before = probe
+        break
+    if content_before is not None:
+        low, high = content_before, start
+        for _ in range(6):
+            mid = (low + high) / 2
+            if is_card(mid):
+                high = mid
+            else:
+                low = mid
+        start = high
+    return round(start, 2)
 
 
 def end_card_start_from_samples(
@@ -571,12 +693,24 @@ def detect_save_soil_end_card(
     work_dir: Path | None = None,
 ) -> float | None:
     """Return the timestamp where a SAVE SOIL end card or animation begins, or None."""
-    return detect_ending_card(
+    settled = detect_ending_card(
         video_path,
         frame_looks_like_save_soil,
         ffmpeg_path=ffmpeg_path,
         work_dir=work_dir,
         temp_prefix="savesoil-",
+    )
+    if settled is None:
+        return None
+    return extend_to_end_card_lead_in(
+        video_path,
+        settled,
+        frame_looks_like_save_soil,
+        frame_looks_like_save_soil_lead_in,
+        lookback_seconds=2.0,
+        ffmpeg_path=ffmpeg_path,
+        work_dir=work_dir,
+        frame_name="savesoil-lead-in.jpg",
     )
 
 

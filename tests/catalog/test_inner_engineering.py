@@ -9,6 +9,7 @@ from PIL import Image
 
 from catalog_parser.drive_combine import DriveMediaFile
 from catalog_parser.inner_engineering import (
+    extend_to_inner_engineering_animation_start,
     find_inner_engineering_image,
     frame_looks_like_inner_engineering,
     frame_looks_like_inner_engineering_lead_in,
@@ -226,6 +227,36 @@ class InnerEngineeringDetectionTests(unittest.TestCase):
         self.assertGreaterEqual(settled, 7.95)
         self.assertLess(settled, 8.2)
 
+    def test_animation_search_starts_before_the_finished_card(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            video = Path(tmpdir) / "clip.mp4"
+            video.write_bytes(b"video")
+
+            def fake_extract(video_path, timestamp, destination, *, ffmpeg):
+                del video_path, ffmpeg
+                if timestamp >= 8.0:
+                    _write_inner_engineering_still(destination)
+                elif timestamp >= 6.0:
+                    _write_inner_engineering_lead_in(destination)
+                else:
+                    _write_content_still(destination)
+                return destination
+
+            with patch(
+                "catalog_parser.inner_engineering._extract_frame",
+                side_effect=fake_extract,
+            ), patch(
+                "catalog_parser.inner_engineering.resolve_ffmpeg_path",
+                return_value="ffmpeg",
+            ):
+                start = extend_to_inner_engineering_animation_start(
+                    video,
+                    8.0,
+                    work_dir=Path(tmpdir),
+                )
+        self.assertGreaterEqual(start, 5.95)
+        self.assertLess(start, 6.05)
+
     def test_frame_fingerprint_on_example_end_card(self) -> None:
         card = Path("_tmp_ie/last.png")
         partial = Path("_tmp_ie/frames/end_012.jpg")
@@ -261,10 +292,44 @@ class InnerEngineeringReplaceSkipTests(unittest.TestCase):
                 )
         detect.assert_called_once()
         self.assertEqual(detect.call_args.args[0], reference)
-        self.assertIs(
-            detect.call_args.kwargs["looks_like_lead_in"],
-            frame_looks_like_inner_engineering_lead_in,
-        )
+        self.assertNotIn("looks_like_lead_in", detect.call_args.kwargs)
+
+    def test_replace_overlays_from_the_animation_start(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            video = root / "clip.mp4"
+            video.write_bytes(b"video")
+            image = root / "InnerEngineeringReel.jpg"
+            image.write_bytes(b"image")
+            with patch(
+                "catalog_parser.inner_engineering.detect_ending_card",
+                return_value=8.0,
+            ), patch(
+                "catalog_parser.inner_engineering.extend_to_inner_engineering_animation_start",
+                return_value=6.0,
+            ) as extend, patch(
+                "catalog_parser.inner_engineering.find_inner_engineering_image",
+                return_value=_media("InnerEngineeringReel.jpg", "ie"),
+            ), patch(
+                "catalog_parser.inner_engineering.download_drive_file",
+                return_value=image,
+            ), patch(
+                "catalog_parser.inner_engineering.overlay_save_soil_end_card",
+                side_effect=lambda _video, _image, _start, output, **_kwargs: output.write_bytes(b"out"),
+            ) as overlay, patch(
+                "catalog_parser.inner_engineering._orientation_from_video_file",
+                return_value="vertical",
+            ):
+                replace_inner_engineering_end_card_if_present(
+                    MagicMock(),
+                    video,
+                    work_dir=root,
+                    video_type="Reel",
+                )
+        extend.assert_called_once()
+        self.assertEqual(extend.call_args.args[1], 8.0)
+        overlay.assert_called_once()
+        self.assertEqual(overlay.call_args.args[2], 6.0)
 
     def test_replace_skips_missing_video(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

@@ -25,6 +25,7 @@ from catalog_parser.save_soil import (
     EndCardOverlay,
     VideoOrientation,
     detect_ending_card,
+    extend_to_end_card_lead_in,
     orientation_for_video_type,
     overlay_save_soil_end_card,
 )
@@ -198,6 +199,69 @@ def frame_looks_like_miracle_of_mind(image_path: Path) -> bool:
         if red >= 90 and green <= 100 and red >= green + 35 and red >= blue + 15:
             return True
     return False
+
+
+def frame_looks_like_miracle_of_mind_lead_in(image_path: Path) -> bool:
+    """True for the dark Miracle of Mind intro before the app icon settles.
+
+    The finished-card fingerprint waits for the red icon. The intro is the
+    black slate or star field that plays first. A talking head is brighter
+    and usually has a warm subject in the center.
+    """
+    try:
+        with Image.open(image_path) as image:
+            rgb = image.convert("RGB")
+            width, height = rgb.size
+            if width < 8 or height < 8:
+                return False
+            pixels = rgb.load()
+    except OSError:
+        return False
+
+    red = green = blue = count = 0
+    dark = 0
+    step_x = max(1, width // 40)
+    step_y = max(1, height // 40)
+    for y in range(0, height, step_y):
+        for x in range(0, width, step_x):
+            pixel = pixels[x, y]
+            red += pixel[0]
+            green += pixel[1]
+            blue += pixel[2]
+            count += 1
+            if (pixel[0] + pixel[1] + pixel[2]) / 3 < 45:
+                dark += 1
+    if count == 0:
+        return False
+    mean_r = red / count
+    mean_g = green / count
+    mean_b = blue / count
+    brightness = (mean_r + mean_g + mean_b) / 3
+    if dark / count < 0.62 or brightness >= 55 or mean_b < mean_r - 5:
+        return False
+
+    center_r = center_g = center_b = center_n = 0
+    left = width // 4
+    right = max(left + 1, 3 * width // 4)
+    top = height // 4
+    bottom = max(top + 1, 3 * height // 4)
+    step_x = max(1, (right - left) // 16)
+    step_y = max(1, (bottom - top) // 16)
+    for y in range(top, bottom, step_y):
+        for x in range(left, right, step_x):
+            pixel = pixels[x, y]
+            center_r += pixel[0]
+            center_g += pixel[1]
+            center_b += pixel[2]
+            center_n += 1
+    if center_n == 0:
+        return False
+    warm_center = (
+        center_r / center_n > 70
+        and center_r / center_n >= center_b / center_n + 18
+        and center_r / center_n >= center_g / center_n
+    )
+    return not warm_center
 
 
 def _drive_asset(item: dict, *, parent_id: str) -> DriveMediaFile | None:
@@ -387,15 +451,25 @@ def miracle_of_mind_end_card_if_present(
         if reference_path is not None and reference_path.is_file()
         else video_path
     )
-    start = detect_ending_card(
+    settled = detect_ending_card(
         detect_on,
         frame_looks_like_miracle_of_mind,
         ffmpeg_path=ffmpeg_path,
         work_dir=work_dir,
         temp_prefix="miracle-",
     )
-    if start is None:
+    if settled is None:
         return EndCardOverlay(video_path, False)
+    start = extend_to_end_card_lead_in(
+        detect_on,
+        settled,
+        frame_looks_like_miracle_of_mind,
+        frame_looks_like_miracle_of_mind_lead_in,
+        lookback_seconds=6.0,
+        ffmpeg_path=ffmpeg_path,
+        work_dir=work_dir,
+        frame_name="miracle-lead-in.jpg",
+    )
 
     orientation = orientation_for_video_type(video_type) or _orientation_from_video_file(
         video_path

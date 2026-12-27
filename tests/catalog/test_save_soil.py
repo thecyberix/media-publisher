@@ -9,10 +9,13 @@ from PIL import Image
 
 from catalog_parser.drive_combine import DriveMediaFile
 from catalog_parser.save_soil import (
+    detect_save_soil_end_card,
     end_card_start_from_samples,
     end_card_start_from_window_samples,
+    extend_to_end_card_lead_in,
     find_save_soil_image,
     frame_looks_like_save_soil,
+    frame_looks_like_save_soil_lead_in,
     orientation_for_video_type,
     overlay_end_card_command,
     pick_save_soil_image,
@@ -56,6 +59,16 @@ def _write_content_still(path: Path) -> None:
     for y in range(80, 220):
         for x in range(40, 140):
             pixels[x, y] = (160, 140, 120)
+    image.save(path)
+
+
+def _write_save_soil_fade(path: Path) -> None:
+    image = Image.new("RGB", (180, 320), (5, 11, 36))
+    pixels = image.load()
+    for y in range(28, 110):
+        for x in range(50, 130):
+            if (x - 90) ** 2 + (y - 70) ** 2 <= 38**2:
+                pixels[x, y] = (30, 40, 34)
     image.save(path)
 
 
@@ -175,6 +188,93 @@ class SaveSoilDetectionTests(unittest.TestCase):
             path = Path(tmpdir) / "talk.jpg"
             _write_content_still(path)
             self.assertFalse(frame_looks_like_save_soil(path))
+            self.assertFalse(frame_looks_like_save_soil_lead_in(path))
+
+    def test_lead_in_accepts_the_dim_blue_fade(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fade = Path(tmpdir) / "fade.jpg"
+            settled = Path(tmpdir) / "soil.jpg"
+            _write_save_soil_fade(fade)
+            _write_save_soil_still(settled)
+            self.assertTrue(frame_looks_like_save_soil_lead_in(fade))
+            self.assertFalse(frame_looks_like_save_soil(fade))
+            self.assertTrue(frame_looks_like_save_soil_lead_in(settled))
+
+    def test_lead_in_on_local_fade_frames(self) -> None:
+        fade = Path("_tmp_savesoil_detect/f_42.6.jpg")
+        content = Path("_tmp_savesoil_detect/f_42.5.jpg")
+        foods = Path("_tmp_endcard_fade/foods-ref_0.10.jpg")
+        if not all(path.is_file() for path in (fade, content, foods)):
+            self.skipTest("local SAVE SOIL fade frames are not present")
+        self.assertTrue(frame_looks_like_save_soil_lead_in(fade))
+        self.assertFalse(frame_looks_like_save_soil(fade))
+        self.assertFalse(frame_looks_like_save_soil_lead_in(content))
+        self.assertTrue(frame_looks_like_save_soil_lead_in(foods))
+        self.assertFalse(frame_looks_like_save_soil(foods))
+
+    def test_detection_starts_at_the_fade(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            video = Path(tmpdir) / "clip.mp4"
+            video.write_bytes(b"video")
+
+            def fake_extract(video_path, timestamp, destination, *, ffmpeg):
+                del video_path, ffmpeg
+                if timestamp >= 8.0:
+                    _write_save_soil_still(destination)
+                elif timestamp >= 7.4:
+                    _write_save_soil_fade(destination)
+                else:
+                    _write_content_still(destination)
+                return destination
+
+            with patch(
+                "catalog_parser.save_soil._picture_duration_seconds",
+                return_value=10.0,
+            ), patch(
+                "catalog_parser.save_soil._extract_frame",
+                side_effect=fake_extract,
+            ), patch(
+                "catalog_parser.save_soil.resolve_ffmpeg_path",
+                return_value="ffmpeg",
+            ):
+                start = detect_save_soil_end_card(video, work_dir=Path(tmpdir))
+        self.assertIsNotNone(start)
+        assert start is not None
+        self.assertGreaterEqual(start, 7.35)
+        self.assertLess(start, 7.45)
+
+    def test_lead_in_search_starts_before_the_finished_card(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            video = Path(tmpdir) / "clip.mp4"
+            video.write_bytes(b"video")
+
+            def fake_extract(video_path, timestamp, destination, *, ffmpeg):
+                del video_path, ffmpeg
+                if timestamp >= 8.0:
+                    _write_save_soil_still(destination)
+                elif timestamp >= 7.4:
+                    _write_save_soil_fade(destination)
+                else:
+                    _write_content_still(destination)
+                return destination
+
+            with patch(
+                "catalog_parser.save_soil._extract_frame",
+                side_effect=fake_extract,
+            ), patch(
+                "catalog_parser.save_soil.resolve_ffmpeg_path",
+                return_value="ffmpeg",
+            ):
+                start = extend_to_end_card_lead_in(
+                    video,
+                    8.0,
+                    frame_looks_like_save_soil,
+                    frame_looks_like_save_soil_lead_in,
+                    lookback_seconds=2.0,
+                    work_dir=Path(tmpdir),
+                )
+        self.assertGreaterEqual(start, 7.35)
+        self.assertLess(start, 7.45)
 
     def test_frame_fingerprint_on_superfood_sample_frames(self) -> None:
         soil = Path("_tmp_savesoil_end_frames/t_44.jpg")
