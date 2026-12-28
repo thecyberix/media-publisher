@@ -1017,6 +1017,102 @@ class RagTranslateTests(unittest.TestCase):
         self.assertEqual(configured_body["model"], "claude-sonnet-5-5")
         self.assertEqual(configured_body["max_tokens"], 640)
 
+    def test_caption_sentence_case_is_retried_when_english_is_title_case(self) -> None:
+        from catalog_parser.translation.index import CorpusHit
+        from catalog_parser.translation.rag_translate import caption_case_rejected
+
+        self.assertTrue(
+            caption_case_rejected(
+                "How to Handle\na Toxic\nRelationship?",
+                "Как да се справим\nс токсична\nвръзка?",
+            )
+        )
+        self.assertFalse(
+            caption_case_rejected(
+                "How to Handle\na Toxic\nRelationship?",
+                "Как да се Справим\nс Токсична\nВръзка?",
+            )
+        )
+        self.assertFalse(
+            caption_case_rejected(
+                "How to handle a toxic relationship?",
+                "Как да се справим с токсична връзка?",
+            )
+        )
+
+        class FakeIndex:
+            def retrieve(self, query_en: str, k: int = 8) -> list[CorpusHit]:
+                return []
+
+        config = OpenAIChatConfig(api_key="test-key", model="gpt-4o-mini")
+        sentence = MagicMock()
+        sentence.status_code = 200
+        sentence.json.return_value = {
+            "choices": [
+                {
+                    "message": {
+                        "content": "Как да се справим\nс токсична\nвръзка?"
+                    }
+                }
+            ]
+        }
+        titled = MagicMock()
+        titled.status_code = 200
+        titled.json.return_value = {
+            "choices": [
+                {
+                    "message": {
+                        "content": "Как да се Справим\nс Токсична\nВръзка?"
+                    }
+                }
+            ]
+        }
+        fake_session = MagicMock()
+        fake_session.post.side_effect = [sentence, titled]
+
+        out = translate_metadata_field(
+            "How to Handle\na Toxic\nRelationship?",
+            kind="caption",
+            index=FakeIndex(),
+            config=config,
+            session=fake_session,
+        )
+        self.assertEqual(out, "Как да се Справим\nс Токсична\nВръзка?")
+        self.assertEqual(fake_session.post.call_count, 2)
+        retry_user = fake_session.post.call_args_list[1].kwargs["json"]["messages"][1][
+            "content"
+        ]
+        self.assertIn("sentence case", retry_user)
+        self.assertIn("Как да се справим", retry_user)
+
+    def test_caption_sentence_case_is_kept_after_retries(self) -> None:
+        from catalog_parser.translation.index import CorpusHit
+
+        class FakeIndex:
+            def retrieve(self, query_en: str, k: int = 8) -> list[CorpusHit]:
+                return []
+
+        config = OpenAIChatConfig(api_key="test-key", model="gpt-4o-mini")
+        fake_response = MagicMock()
+        fake_response.status_code = 200
+        fake_response.json.return_value = {
+            "choices": [
+                {"message": {"content": "Как да се справим\nс токсична\nвръзка?"}}
+            ]
+        }
+        fake_session = MagicMock()
+        fake_session.post.return_value = fake_response
+
+        out = translate_metadata_field(
+            "How to Handle\na Toxic\nRelationship?",
+            kind="caption",
+            index=FakeIndex(),
+            config=config,
+            session=fake_session,
+        )
+        self.assertEqual(out, "Как да се справим\nс токсична\nвръзка?")
+        self.assertEqual(fake_session.post.call_count, 3)
+
 
 if __name__ == "__main__":
     unittest.main()

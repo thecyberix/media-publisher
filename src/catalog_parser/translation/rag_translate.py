@@ -196,6 +196,8 @@ DEFAULT_METADATA_TOP_K = 8
 DEFAULT_METADATA_TITLE_MAX_TOKENS = 256
 # Caption translation uses Sonnet 5.6, whose thinking counts toward max_tokens.
 DEFAULT_METADATA_CAPTION_MAX_TOKENS = 4096
+CAPTION_CASE_ATTEMPTS = 3
+_CAPTION_WORD_RE = re.compile(r"[^\W\d_]+", re.UNICODE)
 
 
 def requires_all_caps(record_type: str | None) -> bool:
@@ -1446,6 +1448,46 @@ def _is_english_commentary(paragraph: str) -> bool:
     return bool(re.search(r"[.!?]", text))
 
 
+def _caption_words(text: str) -> list[str]:
+    return _CAPTION_WORD_RE.findall(text or "")
+
+
+def caption_is_sentence_case(text: str) -> bool:
+    """True when only the first word is capitalized and later words are lowercase."""
+    words = _caption_words(text)
+    if len(words) < 2:
+        return False
+    for word in words[1:]:
+        first = next((char for char in word if char.isalpha()), "")
+        if first and first.isupper():
+            return False
+    return True
+
+
+def caption_case_rejected(en_text: str, translated: str) -> bool:
+    """Reject a sentence-case caption when the English caption is not sentence case."""
+    if len(_caption_words(en_text)) < 2 or caption_is_sentence_case(en_text):
+        return False
+    return caption_is_sentence_case(translated)
+
+
+def _caption_case_retry_messages(
+    messages: list[dict[str, str]],
+    translated: str,
+) -> list[dict[str, str]]:
+    retry = [dict(message) for message in messages]
+    if not retry:
+        return retry
+    retry[-1]["content"] = (
+        f"{retry[-1].get('content', '')}\n\n"
+        "The previous translation used sentence case:\n"
+        f"{translated}\n\n"
+        "Translate again. Match the capitalization of the English caption. "
+        "Where the English capitalizes a word, capitalize the corresponding word."
+    )
+    return retry
+
+
 def strip_translator_notes(text: str) -> str:
     """Keep one translation when the model adds a note and a second draft.
 
@@ -1528,11 +1570,19 @@ def translate_metadata_field(
                 caption_max_tokens=caption_max_tokens,
             )
 
-    translated = strip_translator_notes(
-        chat_completion(messages, field_config, session=session)
-    )
-    if not translated:
-        raise RuntimeError(f"Empty {kind} translation returned by model")
+    attempts = CAPTION_CASE_ATTEMPTS if kind == "caption" else 1
+    translated = ""
+    request_messages = messages
+    for attempt in range(attempts):
+        translated = strip_translator_notes(
+            chat_completion(request_messages, field_config, session=session)
+        )
+        if not translated:
+            raise RuntimeError(f"Empty {kind} translation returned by model")
+        if kind != "caption" or not caption_case_rejected(text, translated):
+            return translated
+        if attempt + 1 < attempts:
+            request_messages = _caption_case_retry_messages(messages, translated)
     return translated
 
 
