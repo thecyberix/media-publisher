@@ -383,6 +383,9 @@ class EndCardPlaylistTests(unittest.TestCase):
         ), patch(
             "catalog_parser.drive_mix.maha_shivaratri_end_card_if_present",
             return_value=EndCardOverlay(video, False),
+        ), patch(
+            "catalog_parser.drive_mix.new_year_offer_end_card_if_present",
+            return_value=EndCardOverlay(video, False),
         ):
             playlists = _playlists_after_end_cards(
                 MagicMock(),

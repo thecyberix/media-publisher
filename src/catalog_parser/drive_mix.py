@@ -30,10 +30,12 @@ from catalog_parser.parser import TYPE_VIDEO, parse_video_type
 from catalog_parser.inner_engineering import replace_inner_engineering_end_card_if_present
 from catalog_parser.maha_shivaratri import maha_shivaratri_end_card_if_present
 from catalog_parser.miracle_of_mind import miracle_of_mind_end_card_if_present
+from catalog_parser.new_year_offer import new_year_offer_end_card_if_present
 from catalog_parser.playlists import (
     END_CARD_INNER_ENGINEERING,
     END_CARD_MAHA_SHIVARATRI,
     END_CARD_MIRACLE_OF_MIND,
+    END_CARD_NEW_YEAR_OFFER,
     END_CARD_SADHGURU_APP,
     END_CARD_SAVE_SOIL,
     youtube_playlists,
@@ -136,6 +138,14 @@ def _playlists_after_end_cards(
         video_type=video_type,
         reference_path=reference_path,
     )
+    new_year_offer = new_year_offer_end_card_if_present(
+        drive_service,
+        video_path,
+        work_dir=work_dir,
+        ffmpeg_path=ffmpeg_path,
+        video_type=video_type,
+        reference_path=reference_path,
+    )
     detected: list[str] = []
     if _end_card_detected(save_soil):
         detected.append(END_CARD_SAVE_SOIL)
@@ -147,6 +157,8 @@ def _playlists_after_end_cards(
         detected.append(END_CARD_SADHGURU_APP)
     if _end_card_detected(maha_shivaratri):
         detected.append(END_CARD_MAHA_SHIVARATRI)
+    if _end_card_detected(new_year_offer):
+        detected.append(END_CARD_NEW_YEAR_OFFER)
     return tuple(youtube_playlists(detected))
 
 

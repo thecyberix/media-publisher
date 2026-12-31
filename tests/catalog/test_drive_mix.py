@@ -640,6 +640,8 @@ class DriveMixStructureTests(unittest.TestCase):
         ) as app_mock, patch(
             "catalog_parser.drive_mix.maha_shivaratri_end_card_if_present",
         ) as maha_mock, patch(
+            "catalog_parser.drive_mix.new_year_offer_end_card_if_present",
+        ) as new_year_offer_mock, patch(
             "catalog_parser.drive_mix.upload_drive_file",
             return_value=MagicMock(
                 id="uploaded-id",
@@ -672,6 +674,8 @@ class DriveMixStructureTests(unittest.TestCase):
         self.assertEqual(app_mock.call_args.kwargs["video_type"], "Reel")
         maha_mock.assert_called_once()
         self.assertEqual(maha_mock.call_args.kwargs["video_type"], "Reel")
+        new_year_offer_mock.assert_called_once()
+        self.assertEqual(new_year_offer_mock.call_args.kwargs["video_type"], "Reel")
 
 
 class DialogueAudioPickTests(unittest.TestCase):

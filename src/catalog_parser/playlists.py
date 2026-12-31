@@ -37,6 +37,7 @@ END_CARD_SAVE_SOIL = "save_soil"
 END_CARD_MIRACLE_OF_MIND = "miracle_of_mind"
 END_CARD_SADHGURU_APP = "sadhguru_app"
 END_CARD_MAHA_SHIVARATRI = "maha_shivaratri"
+END_CARD_NEW_YEAR_OFFER = "new_year_offer"
 KNOWN_END_CARDS = frozenset(
     {
         END_CARD_INNER_ENGINEERING,
@@ -44,6 +45,7 @@ KNOWN_END_CARDS = frozenset(
         END_CARD_MIRACLE_OF_MIND,
         END_CARD_SADHGURU_APP,
         END_CARD_MAHA_SHIVARATRI,
+        END_CARD_NEW_YEAR_OFFER,
     }
 )
 EKADASHI_RESPONSE_KEY = "ekadashi"
