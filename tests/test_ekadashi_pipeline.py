@@ -180,6 +180,124 @@ class EkadashiPublishTests(unittest.TestCase):
         design.assert_not_called()
         facebook.assert_not_called()
 
+    def test_due_day_exports_from_the_year_design_when_counts_differ(self) -> None:
+        ics = "\n".join(
+            [
+                "BEGIN:VCALENDAR",
+                *[
+                    "\n".join(
+                        [
+                            "BEGIN:VEVENT",
+                            f"DTSTART;VALUE=DATE:2027{month:02d}{day:02d}",
+                            "SUMMARY:Ekadashi",
+                            "END:VEVENT",
+                        ]
+                    )
+                    for month, day in (
+                        (1, 3),
+                        (1, 18),
+                        (2, 2),
+                        (2, 17),
+                        (3, 3),
+                        (3, 18),
+                        (4, 2),
+                        (4, 16),
+                        (5, 2),
+                        (5, 16),
+                        (5, 31),
+                        (6, 14),
+                        (6, 30),
+                        (7, 14),
+                        (7, 29),
+                        (8, 12),
+                        (8, 28),
+                        (9, 11),
+                        (9, 26),
+                        (10, 11),
+                        (10, 25),
+                        (11, 9),
+                        (11, 24),
+                        (12, 9),
+                        (12, 23),
+                    )
+                ],
+                "END:VCALENDAR",
+            ]
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            image = root / "page.jpg"
+            image.write_bytes(b"jpg")
+            design = MagicMock(
+                design_id="d27",
+                is_fallback=False,
+                title="Ekadashi 2027",
+            )
+            with (
+                patch(
+                    "media_publisher.ekadashi_pipeline.resolve_canva_ekadashi_folder",
+                    return_value=MagicMock(id="FAHEkadashi"),
+                ),
+                patch(
+                    "media_publisher.ekadashi_pipeline.find_ekadashi_design",
+                    return_value=design,
+                ) as find_design,
+                patch(
+                    "media_publisher.ekadashi_pipeline.export_ekadashi_page",
+                    return_value=image,
+                ) as export,
+                patch(
+                    "media_publisher.ekadashi_pipeline.publish_local_quote_to_facebook",
+                    return_value="https://facebook.example/1",
+                ),
+                patch(
+                    "media_publisher.ekadashi_pipeline.remember_facebook_prompt_post",
+                ),
+                patch(
+                    "media_publisher.ekadashi_pipeline.publish_local_quote_to_instagram",
+                    return_value="ig-media-1",
+                ),
+                patch(
+                    "media_publisher.ekadashi_pipeline.publish_ekadashi_instagram_comment",
+                ),
+                patch(
+                    "media_publisher.ekadashi_pipeline.publish_ekadashi_to_youtube",
+                    return_value="https://youtube.example/1",
+                ),
+            ):
+                quiet = run_ekadashi_publish(
+                    project_root=root,
+                    publish_timezone="Europe/Sofia",
+                    canva_client=MagicMock(),
+                    page_id="page",
+                    instagram_account_id="ig",
+                    access_token="token",
+                    today=date(2027, 1, 1),
+                    ics_text=ics,
+                    platforms=("facebook",),
+                    print_line=lambda _message: None,
+                )
+                due = run_ekadashi_publish(
+                    project_root=root,
+                    publish_timezone="Europe/Sofia",
+                    canva_client=MagicMock(),
+                    page_id="page",
+                    instagram_account_id="ig",
+                    access_token="token",
+                    today=date(2027, 1, 2),
+                    ics_text=ics,
+                    state_path=root / "state.json",
+                    platforms=("facebook",),
+                    print_line=lambda _message: None,
+                )
+        self.assertEqual(quiet, 0)
+        self.assertEqual(due, 0)
+        find_design.assert_called_once()
+        self.assertEqual(find_design.call_args.kwargs["year"], 2027)
+        export.assert_called_once()
+        self.assertEqual(export.call_args.kwargs["design_id"], "d27")
+        self.assertEqual(export.call_args.kwargs["page_number"], 1)
+
     def test_youtube_uses_the_quote_video_and_ekadashi_playlist(self) -> None:
         caption = "Утре си вземете почивка от храната. #Екадаши"
         title = build_ekadashi_youtube_title(caption)

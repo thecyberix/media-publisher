@@ -11,7 +11,6 @@ from zoneinfo import ZoneInfo
 from media_publisher.ekadashi import (
     CAPTIONS_FROM_2025,
     CalendarEkadashi,
-    EkadashiCalendarError,
     EkadashiEntry,
     build_ekadashi_entries,
     ekadashi_entries_due_on,
@@ -21,9 +20,11 @@ from media_publisher.ekadashi import (
     parse_ekadashi_events_from_ics,
 )
 from media_publisher.ekadashi_facebook_browser_schedule import (
+    EkadashiFacebookScheduleError,
     PreparedEkadashiScheduleItem,
     content_fingerprint,
     ekadashi_schedule_at,
+    export_ekadashi_page,
     find_ekadashi_design,
     load_schedule_history,
     mark_scheduled_in_history,
@@ -151,10 +152,26 @@ class EkadashiCalendarParseTests(unittest.TestCase):
             ["2026-01-01"],
         )
 
-    def test_caption_count_mismatch(self) -> None:
+    def test_calendar_count_does_not_need_to_match_captions(self) -> None:
         events = parse_ekadashi_events_from_ics(_SAMPLE_ICS, year=2026)
-        with self.assertRaises(EkadashiCalendarError):
-            build_ekadashi_entries(events)
+        entries = build_ekadashi_entries(events)
+        self.assertEqual(len(entries), 3)
+        self.assertEqual([entry.page_number for entry in entries], [1, 2, 3])
+        self.assertEqual(entries[0].caption, CAPTIONS_FROM_2025[0])
+        self.assertEqual(entries[2].caption, CAPTIONS_FROM_2025[2])
+
+    def test_extra_calendar_dates_keep_later_page_numbers(self) -> None:
+        events = _year_events_2026()
+        events.append(
+            CalendarEkadashi(event_date=date(2026, 12, 28), summary="Ekadashi")
+        )
+        entries = build_ekadashi_entries(events)
+        self.assertEqual(len(entries), 25)
+        self.assertEqual(entries[-1].page_number, 25)
+        self.assertEqual(entries[-1].stem, "2026-12-28")
+        self.assertNotEqual(entries[-1].caption, CAPTIONS_FROM_2025[0])
+        self.assertNotEqual(entries[-1].caption, CAPTIONS_FROM_2025[-1])
+        self.assertTrue(entries[-1].caption.strip())
 
     def test_schedule_at_is_day_before_1230_sofia(self) -> None:
         when = ekadashi_schedule_at(
@@ -191,6 +208,54 @@ class EkadashiCalendarParseTests(unittest.TestCase):
         self.assertEqual(exact.design_id, "d26")
         for call in client.list_folder_designs.call_args_list:
             self.assertEqual(call.args[0], "FAHEkadashi")
+
+    def test_find_design_uses_requested_year_regardless_of_page_count(self) -> None:
+        client = MagicMock()
+        client.list_folder_designs.return_value = (
+            [
+                CanvaDesignSummary(id="d26", title="Ekadashi 2026", page_count=24),
+                CanvaDesignSummary(id="d27", title="Ekadashi 2027", page_count=25),
+            ],
+            None,
+        )
+        resolved = find_ekadashi_design(client, year=2027, folder_id="FAHEkadashi")
+        self.assertFalse(resolved.is_fallback)
+        self.assertEqual(resolved.design_id, "d27")
+        self.assertEqual(resolved.design_year, 2027)
+
+    def test_export_uses_requested_page_regardless_of_design_page_count(self) -> None:
+        client = MagicMock()
+        client.list_design_pages.return_value = list(range(1, 26))
+        with tempfile.TemporaryDirectory() as tmp:
+            destination = Path(tmp) / "page.jpg"
+            client.download_design_image.return_value = destination
+            exported = export_ekadashi_page(
+                client,
+                design_id="d27",
+                page_number=25,
+                destination=destination,
+            )
+        self.assertEqual(exported, destination)
+        client.download_design_image.assert_called_once()
+        self.assertEqual(
+            client.download_design_image.call_args.kwargs["pages"],
+            [25],
+        )
+
+    def test_export_fails_only_when_the_needed_page_is_missing(self) -> None:
+        client = MagicMock()
+        client.list_design_pages.return_value = list(range(1, 25))
+        with tempfile.TemporaryDirectory() as tmp:
+            destination = Path(tmp) / "page.jpg"
+            with self.assertRaises(EkadashiFacebookScheduleError) as raised:
+                export_ekadashi_page(
+                    client,
+                    design_id="d27",
+                    page_number=25,
+                    destination=destination,
+                )
+        self.assertIn("24 page(s)", str(raised.exception))
+        client.download_design_image.assert_not_called()
 
 
 class EkadashiScheduleHistoryTests(unittest.TestCase):

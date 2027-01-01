@@ -2,7 +2,9 @@
 
 Dates come from the public Isha calendar ICS feed
 (``ishacalendar@gmail.com``). Captions are taken from the SadhguruBulgarian
-Page posts for 2025 (same chronological slot within the year).
+Page posts for 2025 (same chronological slot within the year). The Canva
+page for a date is that same chronological index in ``Ekadashi {year}``,
+regardless of how many pages the design or caption list contains.
 """
 from __future__ import annotations
 
@@ -58,8 +60,9 @@ class EkadashiEntry:
         return f"{self.year:04d}-{self.month:02d}-{self.day:02d}"
 
 
-# Captions from Facebook Page posts in 2025, chronological order (24 slots).
+# Captions from Facebook Page posts in 2025, chronological order.
 # Source: SadhguruBulgarian feed, 2025-01-09 … 2025-12-29.
+_VAIKUNTHA_MARKERS = ("vaikun", "вайкунт", "вайкунд")
 CAPTIONS_FROM_2025: tuple[str, ...] = (
     "Вайкунта Екадаши се смята за най-важния Екадаши през годината. Въпреки че спазването на пост по време на всяко екадаши е благоприятно за храносмилателната ни система и прави чудеса за цялостното ни благосъстояние, спазването на целодневен пост на това екадаши е от голямо духовно значение.\nЩе постите ли на този Вайкунта Екадаши? \n#Екадаши",
     "Екадаши, 11 дни след новолунието или пълнолунието, е подходящ ден за постене. След вечерята тази вечер постете до следващата. Използвайте Екадаши, за да пречистите организма си и да превърнете храненето в по-осъзнат процес. #Екадаши",
@@ -212,27 +215,50 @@ def load_ekadashi_events(
     return events
 
 
+def _is_vaikuntha_text(text: str) -> bool:
+    folded = text.casefold()
+    return any(marker in folded for marker in _VAIKUNTHA_MARKERS)
+
+
+def caption_for_ekadashi_slot(
+    index: int,
+    captions: Sequence[str] = CAPTIONS_FROM_2025,
+) -> str:
+    """Caption for a 0-based chronological slot.
+
+    Slots that exist in ``captions`` keep that ordinal caption. Extra calendar
+    dates reuse a non-Vaikuntha caption so a year with more dates than the
+    2025 list can still publish.
+    """
+    if not captions:
+        raise EkadashiCalendarError("No Ekadashi captions are configured.")
+    if 0 <= index < len(captions):
+        return captions[index]
+    generic = [caption for caption in captions if not _is_vaikuntha_text(caption)]
+    pool = generic or list(captions)
+    return pool[index % len(pool)]
+
+
 def build_ekadashi_entries(
     events: Sequence[CalendarEkadashi],
     *,
     captions: Sequence[str] = CAPTIONS_FROM_2025,
 ) -> tuple[EkadashiEntry, ...]:
-    """Pair calendar dates (chronological) with captions / Canva page numbers."""
-    if len(events) != len(captions):
-        raise EkadashiCalendarError(
-            f"Calendar has {len(events)} Ekadashi date(s) but "
-            f"{len(captions)} hard-coded caption(s); counts must match."
-        )
+    """Pair calendar dates (chronological) with captions / Canva page numbers.
+
+    Page number is the 1-based index in the year's date list. The Canva design
+    may contain any number of pages; export uses this index on the due day.
+    """
     entries: list[EkadashiEntry] = []
-    for index, (event, caption) in enumerate(zip(events, captions, strict=True), start=1):
+    for index, event in enumerate(events):
         entries.append(
             EkadashiEntry(
                 year=event.event_date.year,
                 month=event.event_date.month,
                 day=event.event_date.day,
                 name=event.summary.strip() or "Ekadashi",
-                caption=caption,
-                page_number=index,
+                caption=caption_for_ekadashi_slot(index, captions),
+                page_number=index + 1,
             )
         )
     return tuple(entries)

@@ -199,6 +199,10 @@ def run_ekadashi_publish(
                 year=entry.year,
                 folder_id=ekadashi_folder_id,
             )
+            print_line(
+                f"{entry.stem}: exporting page {entry.page_number} from "
+                f"{design.title} ({design.design_id})"
+            )
             image_path = export_ekadashi_page(
                 canva_client,
                 design_id=design.design_id,

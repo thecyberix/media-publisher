@@ -201,6 +201,15 @@ def export_ekadashi_page(
     if destination.is_file() and destination.stat().st_size > 0:
         return destination
     try:
+        pages = client.list_design_pages(design_id)
+    except CanvaError:
+        pages = []
+    if pages and page_number not in pages:
+        raise EkadashiFacebookScheduleError(
+            f"Canva design {design_id} has {len(pages)} page(s); "
+            f"page {page_number} is not in the design."
+        )
+    try:
         return client.download_design_image(
             design_id,
             destination,
