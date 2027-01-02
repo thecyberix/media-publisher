@@ -105,8 +105,10 @@ class EkadashiCalendarParseTests(unittest.TestCase):
         self.assertEqual(len(entries), 24)
         self.assertEqual(len(entries), len(CAPTIONS_FROM_2025))
         self.assertEqual(entries[0].page_number, 1)
-        self.assertEqual(entries[0].caption, CAPTIONS_FROM_2025[0])
+        self.assertEqual(entries[0].caption, CAPTIONS_FROM_2025[1])
+        self.assertEqual(entries[1].caption, CAPTIONS_FROM_2025[2])
         self.assertEqual(entries[-1].name, "Vaikuntha Ekadashi")
+        self.assertEqual(entries[-1].caption, CAPTIONS_FROM_2025[0])
         self.assertEqual(entries[-1].page_number, 24)
 
     def test_month_filter_keeps_year_page_numbers(self) -> None:
@@ -157,8 +159,9 @@ class EkadashiCalendarParseTests(unittest.TestCase):
         entries = build_ekadashi_entries(events)
         self.assertEqual(len(entries), 3)
         self.assertEqual([entry.page_number for entry in entries], [1, 2, 3])
-        self.assertEqual(entries[0].caption, CAPTIONS_FROM_2025[0])
-        self.assertEqual(entries[2].caption, CAPTIONS_FROM_2025[2])
+        self.assertEqual(entries[0].caption, CAPTIONS_FROM_2025[1])
+        self.assertEqual(entries[1].caption, CAPTIONS_FROM_2025[2])
+        self.assertEqual(entries[2].caption, CAPTIONS_FROM_2025[0])
 
     def test_extra_calendar_dates_keep_later_page_numbers(self) -> None:
         events = _year_events_2026()
@@ -172,6 +175,17 @@ class EkadashiCalendarParseTests(unittest.TestCase):
         self.assertNotEqual(entries[-1].caption, CAPTIONS_FROM_2025[0])
         self.assertNotEqual(entries[-1].caption, CAPTIONS_FROM_2025[-1])
         self.assertTrue(entries[-1].caption.strip())
+
+    def test_regular_year_starts_with_the_second_caption(self) -> None:
+        events = [
+            CalendarEkadashi(event_date=date(2027, 1, 3), summary="Ekadashi"),
+            CalendarEkadashi(event_date=date(2027, 1, 18), summary="Ekadashi"),
+            CalendarEkadashi(event_date=date(2027, 2, 2), summary="Ekadashi"),
+        ]
+        entries = build_ekadashi_entries(events)
+        self.assertEqual(entries[0].caption, CAPTIONS_FROM_2025[1])
+        self.assertEqual(entries[1].caption, CAPTIONS_FROM_2025[2])
+        self.assertEqual(entries[2].caption, CAPTIONS_FROM_2025[3])
 
     def test_schedule_at_is_day_before_1230_sofia(self) -> None:
         when = ekadashi_schedule_at(

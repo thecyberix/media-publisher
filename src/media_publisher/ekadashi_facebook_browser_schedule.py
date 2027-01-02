@@ -1,8 +1,8 @@
 """Local Playwright scheduling for Ekadashi Facebook photo posts.
 
 Exports pages from the Canva ``Ekadashi {year}`` design, pairs each with the
-hard-coded 2025 caption for that chronological slot, and schedules via Business
-Suite with Instagram unchecked. Instagram is published by the Ekadashi workflow.
+next hard-coded 2025 caption, and schedules via Business Suite with Instagram
+unchecked. Instagram is published by the Ekadashi workflow.
 """
 from __future__ import annotations
 

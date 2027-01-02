@@ -2,9 +2,11 @@
 
 Dates come from the public Isha calendar ICS feed
 (``ishacalendar@gmail.com``). Captions are taken from the SadhguruBulgarian
-Page posts for 2025 (same chronological slot within the year). The Canva
-page for a date is that same chronological index in ``Ekadashi {year}``,
-regardless of how many pages the design or caption list contains.
+Page posts for 2025. Regular dates use the regular 2025 captions in order,
+starting with the second caption. Vaikuntha dates use the Vaikuntha captions.
+The Canva page for a date is that same chronological index in
+``Ekadashi {year}``, regardless of how many pages the design or caption list
+contains.
 """
 from __future__ import annotations
 
@@ -220,22 +222,29 @@ def _is_vaikuntha_text(text: str) -> bool:
     return any(marker in folded for marker in _VAIKUNTHA_MARKERS)
 
 
+def _caption_pools(
+    captions: Sequence[str],
+) -> tuple[list[str], list[str]]:
+    if not captions:
+        raise EkadashiCalendarError("No Ekadashi captions are configured.")
+    regular = [caption for caption in captions if not _is_vaikuntha_text(caption)]
+    vaikuntha = [caption for caption in captions if _is_vaikuntha_text(caption)]
+    return regular or list(captions), vaikuntha or list(captions)
+
+
 def caption_for_ekadashi_slot(
     index: int,
     captions: Sequence[str] = CAPTIONS_FROM_2025,
+    *,
+    vaikuntha: bool = False,
 ) -> str:
-    """Caption for a 0-based chronological slot.
+    """Caption for a 0-based regular or Vaikuntha slot.
 
-    Slots that exist in ``captions`` keep that ordinal caption. Extra calendar
-    dates reuse a non-Vaikuntha caption so a year with more dates than the
-    2025 list can still publish.
+    Regular dates walk the non-Vaikuntha 2025 captions, which starts at the
+    second caption. Extra dates reuse that same regular pool.
     """
-    if not captions:
-        raise EkadashiCalendarError("No Ekadashi captions are configured.")
-    if 0 <= index < len(captions):
-        return captions[index]
-    generic = [caption for caption in captions if not _is_vaikuntha_text(caption)]
-    pool = generic or list(captions)
+    regular, vaikuntha_captions = _caption_pools(captions)
+    pool = vaikuntha_captions if vaikuntha else regular
     return pool[index % len(pool)]
 
 
@@ -248,16 +257,31 @@ def build_ekadashi_entries(
 
     Page number is the 1-based index in the year's date list. The Canva design
     may contain any number of pages; export uses this index on the due day.
+    Regular dates take the next regular 2025 caption. Vaikuntha dates take the
+    next Vaikuntha caption.
     """
     entries: list[EkadashiEntry] = []
+    regular_index = 0
+    vaikuntha_index = 0
     for index, event in enumerate(events):
+        name = event.summary.strip() or "Ekadashi"
+        is_vaikuntha = _is_vaikuntha_text(name)
+        caption = caption_for_ekadashi_slot(
+            vaikuntha_index if is_vaikuntha else regular_index,
+            captions,
+            vaikuntha=is_vaikuntha,
+        )
+        if is_vaikuntha:
+            vaikuntha_index += 1
+        else:
+            regular_index += 1
         entries.append(
             EkadashiEntry(
                 year=event.event_date.year,
                 month=event.event_date.month,
                 day=event.event_date.day,
-                name=event.summary.strip() or "Ekadashi",
-                caption=caption_for_ekadashi_slot(index, captions),
+                name=name,
+                caption=caption,
                 page_number=index + 1,
             )
         )
